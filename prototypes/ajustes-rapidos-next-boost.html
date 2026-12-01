@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PSFlow · Ajustes rápidos</title>
+<style>
+@font-face{font-family:Instrument;src:url(fonts/instrument-sans.woff2)}
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:14px Instrument,system-ui;color:#f5f5f7;background:#111923}
+body{margin:0;display:flex;min-height:100dvh;background:radial-gradient(ellipse at 65% 35%,#31414c 0%,#18222e 48%,#10151e 100%)}
+aside{width:min(100%,320px);height:100dvh;display:flex;flex-direction:column;background:#101218;border-inline-end:1px solid #363944;container-type:inline-size}
+header{padding:12px;display:flex;align-items:center;gap:6px;border-block-end:1px solid #282b34}
+h1{font-size:16px;margin:0;margin-inline-end:auto}
+button,select{font:inherit;color:inherit;background:#23262f;border:1px solid #363944;border-radius:7px;min-height:32px;padding:4px 8px;max-width:100%;min-width:0;cursor:pointer}
+:focus-visible{outline:2px solid #72b7ff;outline-offset:2px}
+header button:last-child{font-size:19px;line-height:1}
+.scroll{min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px;display:grid;align-content:start;gap:12px}
+.stats{display:flex;flex-wrap:wrap;gap:5px}
+.stats span{background:#1c2028;border-radius:5px;padding:4px 7px;font-size:12px}
+.stats span:first-child{color:#a9dfbc}
+section{min-width:0;border:1px solid #2f323c;border-radius:9px;padding:3px 9px}
+h2{font-size:13px;margin:8px 0;color:#c8cbd4}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);align-items:center;gap:6px;min-height:37px;padding:4px 0;border-block-start:1px solid #282b34}
+.row>span,.row>label{overflow-wrap:anywhere}
+.row>button,.row>select{width:100%;text-align:start}
+.long{grid-template-columns:1fr;gap:3px}
+small{display:block;font-size:12px;color:#a4abb7}
+.hud-state{color:#e5c794;grid-column:1/-1}
+.pip{font-size:12px;color:#a4abb7;margin:0}
+figure{flex:1;margin:0;min-width:0;display:grid;place-items:center;text-align:center;color:#acbac5;font:12px/1.55 ui-monospace,monospace;overflow:hidden}
+@container (max-width:255px){.row{grid-template-columns:1fr;gap:3px}.stats{gap:4px}}
+</style>
+<aside aria-label="Ajustes rápidos">
+ <header><h1>Ajustes rápidos</h1><button id="pin" aria-pressed="false">Fixar</button><button id="close" aria-label="Fechar">×</button></header>
+ <div class="scroll">
+  <div class="stats"><span>Vídeo de teste</span><span>30 Mbps</span><span>60 → 120 FPS</span></div>
+  <section aria-labelledby="fg">
+   <h2 id="fg">Frame Generation</h2>
+   <label class="row long"><span>Modo</span><select><option>Externo · Captura Next Boost</option><option>Interno</option></select></label>
+   <label class="row long"><span>Gerador</span><select><option>NVIDIA DLSS MFG</option><option>Next Boost FG</option><option>Intel XeSS MFG</option></select></label>
+   <label class="row"><span>Multiplicador</span><select><option>2×</option><option>Desligado</option><option>3×</option><option>4×</option></select></label>
+   <label class="row"><span>Contador FPS</span><select><option>Real → saída</option><option>Só saída</option></select></label>
+   <div class="row"><span>Proteção do HUD</span><button id="hud" aria-pressed="true">Ligada</button><small class="hud-state" id="state" aria-live="polite">Solicitada · sem confirmação</small></div>
+   <div class="row"><span>Fila</span><button id="queue" aria-pressed="false">Padrão</button></div>
+  </section>
+  <p class="pip">PiP indisponível com Next Boost ativo.</p>
+  <section aria-labelledby="image">
+   <h2 id="image">Imagem</h2>
+   <label class="row"><span>DLSS 5</span><input type="checkbox"></label>
+   <label class="row"><span>Suavizar bordas</span><input type="checkbox" checked></label>
+   <label class="row"><span>Filtro</span><select><option>MLAA</option><option>FXAA</option><option>SMAA</option><option>DLAA</option></select></label>
+   <label class="row"><span>Super-resolução</span><input type="checkbox"></label>
+   <label class="row"><span>HDR de vídeo</span><input type="checkbox"></label>
+  </section>
+ </div>
+</aside>
+<figure aria-hidden="true"><pre>    +—————————————+
+    | GRID · 0128 |
+    +—————————————+
+
+     VÍDEO SINTÉTICO</pre></figure>
+<script>
+const bind=(id, off, on, change)=>document.getElementById(id).addEventListener('click',event=>{
+ const button=event.currentTarget, active=button.getAttribute('aria-pressed')!=='true';
+ button.setAttribute('aria-pressed',active); button.textContent=active?on:off; change?.(active);
+});
+bind('pin','Fixar','Soltar');
+bind('queue','Padrão','Menor atraso');
+bind('hud','Desligada','Ligada',active=>document.getElementById('state').textContent=active?'Solicitada · sem confirmação':'Desligada');
+const panel=document.querySelector('aside');
+const open=active=>{panel.style.display=active?'':'none';if(active)document.getElementById('pin').focus()};
+document.getElementById('close').addEventListener('click',()=>open(false));
+document.addEventListener('keydown',event=>{
+ if(event.key==='F10'){event.preventDefault();open(panel.style.display==='none')}
+ if(event.key==='Escape'&&document.activeElement.tagName!=='SELECT')open(false);
+});
+</script>
+</html>

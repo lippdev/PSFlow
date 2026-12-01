@@ -1,0 +1,489 @@
+use gpui::{
+    AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, BoxShadow, Div, Element,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Position, ScrollHandle,
+    Size, Stateful, Style, Styled, Window, point, px, rgb, size,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+const TOGGLE: Duration = Duration::from_millis(135);
+const NAV: Duration = Duration::from_millis(145);
+const CONTENT: Duration = Duration::from_millis(120);
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
+}
+
+pub(super) fn animations_enabled() -> bool {
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut enabled = 0;
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut enabled, 0) };
+    ok != 0 && enabled != 0
+}
+
+pub(super) fn focus_ring() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: rgb(super::FOCUS).into(),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.5),
+        spread_radius: px(2.),
+    }]
+}
+
+#[derive(Clone, Copy)]
+struct Tween {
+    from: f32,
+    target: f32,
+    since: Instant,
+}
+
+impl Tween {
+    fn at(value: f32, now: Instant) -> Self {
+        Self {
+            from: value,
+            target: value,
+            since: now,
+        }
+    }
+
+    fn active(self, now: Instant, duration: Duration) -> bool {
+        self.from != self.target && now.saturating_duration_since(self.since) < duration
+    }
+
+    fn value(self, now: Instant, duration: Duration) -> f32 {
+        let t = (now.saturating_duration_since(self.since).as_secs_f32() / duration.as_secs_f32())
+            .clamp(0., 1.);
+        self.target + (self.from - self.target) * (1. - t).powi(3)
+    }
+
+    fn retarget(&mut self, target: f32, now: Instant, duration: Duration) {
+        if self.target != target {
+            *self = Self {
+                from: self.value(now, duration),
+                target,
+                since: now,
+            };
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Session {
+    #[default]
+    Idle,
+    Opening,
+    Reopening,
+    Video,
+    Failed,
+}
+
+impl Session {
+    pub(super) fn observe(self, transport: i32) -> Self {
+        match transport {
+            1 if matches!(self, Self::Video | Self::Reopening | Self::Failed) => Self::Reopening,
+            1 => Self::Opening,
+            2 | 3 => Self::Video,
+            6 => Self::Failed,
+            _ => Self::Idle,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum MenuSpec {
+    Bitrate,
+    Mode {
+        field: usize,
+    },
+    Setting {
+        field: usize,
+        first: f32,
+        count: usize,
+    },
+}
+
+impl MenuSpec {
+    pub(super) fn len(self) -> usize {
+        match self {
+            Self::Bitrate => super::BITRATES.len(),
+            Self::Mode { .. } => 2,
+            Self::Setting { count, .. } => count,
+        }
+    }
+}
+
+pub(super) struct Menu {
+    pub(super) spec: MenuSpec,
+    pub(super) cursor: usize,
+    pub(super) trigger: gpui::FocusHandle,
+    pub(super) window: AnyWindowHandle,
+    pub(super) scroll: ScrollHandle,
+}
+
+pub(super) fn menu_cursor(index: usize, len: usize, key: &str) -> Option<usize> {
+    match key {
+        "up" => Some(index.checked_sub(1).unwrap_or(len - 1)),
+        "down" => Some((index + 1) % len),
+        "home" => Some(0),
+        "end" => Some(len - 1),
+        _ => None,
+    }
+}
+
+fn menu_bounds(
+    trigger: Bounds<Pixels>,
+    desired: Size<Pixels>,
+    viewport: Size<Pixels>,
+) -> Bounds<Pixels> {
+    let inset = px(4.);
+    let right = viewport.width - inset;
+    let bottom = viewport.height - inset;
+    let below = (trigger.bottom() + inset).clamp(inset, bottom.max(inset));
+    let above = (trigger.top() - inset).clamp(inset, bottom.max(inset));
+    let lower = (bottom - below).max(px(0.));
+    let upper = (above - inset).max(px(0.));
+    let open_below = desired.height <= lower || lower >= upper;
+    let width = desired.width.min((right - inset).max(px(0.)));
+    let height = desired.height.min(if open_below { lower } else { upper });
+    Bounds::new(
+        point(
+            (trigger.right() - width).clamp(inset, (right - width).max(inset)),
+            if open_below { below } else { above - height },
+        ),
+        size(width, height),
+    )
+}
+
+pub(super) struct MenuAnchor {
+    pub(super) menu: Option<Stateful<Div>>,
+    pub(super) trigger: std::rc::Rc<Cell<Bounds<Pixels>>>,
+    pub(super) minimum: Size<Pixels>,
+}
+
+impl IntoElement for MenuAnchor {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for MenuAnchor {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<AnyElement>;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            position: Position::Absolute,
+            ..Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let trigger = self.trigger.get();
+        let bounds = menu_bounds(
+            trigger,
+            size(
+                self.minimum.width.max(trigger.size.width),
+                self.minimum.height,
+            ),
+            window.viewport_size(),
+        );
+        let mut menu = self
+            .menu
+            .take()?
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .into_any_element();
+        menu.prepaint_as_root(
+            bounds.origin,
+            size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::Definite(bounds.size.height),
+            ),
+            window,
+            cx,
+        );
+        Some(menu)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        menu: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(menu) = menu {
+            menu.paint(window, cx);
+        }
+    }
+}
+
+pub(super) fn sidebar_opacity(reveal: Option<Instant>, now: Instant, enabled: bool) -> (f32, bool) {
+    if let Some(since) = reveal.filter(|_| enabled) {
+        let tween = Tween {
+            from: 0.88,
+            target: 1.,
+            since,
+        };
+        (tween.value(now, CONTENT), tween.active(now, CONTENT))
+    } else {
+        (1., false)
+    }
+}
+
+pub(super) struct Motion {
+    now: Instant,
+    enabled: bool,
+    pointer: bool,
+    active: Cell<bool>,
+    content: Tween,
+    popup: Tween,
+    nav: Option<Tween>,
+    switches: RefCell<BTreeMap<usize, Tween>>,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            now,
+            enabled: false,
+            pointer: false,
+            active: Cell::new(false),
+            content: Tween::at(1., now),
+            popup: Tween::at(1., now),
+            nav: None,
+            switches: RefCell::default(),
+        }
+    }
+}
+
+impl Motion {
+    pub(super) fn input(&mut self, pointer: bool) {
+        self.pointer = pointer;
+    }
+
+    pub(super) fn begin(&mut self, enabled: bool) {
+        self.now = Instant::now();
+        self.enabled = enabled;
+        self.active.set(false);
+        if !enabled {
+            self.content = Tween::at(1., self.now);
+            self.popup = Tween::at(1., self.now);
+            self.nav = None;
+            self.switches.get_mut().clear();
+        }
+    }
+
+    fn entrance(&self, current: Tween, start: f32, duration: Duration, animate: bool) -> Tween {
+        if self.enabled && animate {
+            Tween {
+                from: if current.active(self.now, duration) {
+                    current.value(self.now, duration)
+                } else {
+                    start
+                },
+                target: 1.,
+                since: self.now,
+            }
+        } else {
+            Tween::at(1., self.now)
+        }
+    }
+
+    pub(super) fn enter_content(&mut self, session: bool) {
+        self.content = self.entrance(self.content, 0.88, CONTENT, session || self.pointer);
+    }
+
+    pub(super) fn open_popup(&mut self) {
+        self.now = Instant::now();
+        self.popup = self.entrance(self.popup, 0.9, CONTENT, self.pointer);
+    }
+
+    pub(super) fn close_popup(&mut self) {
+        self.popup = Tween::at(1., self.now);
+    }
+
+    fn sample(&self, value: Tween, duration: Duration) -> f32 {
+        if value.active(self.now, duration) {
+            self.active.set(true);
+        }
+        value.value(self.now, duration)
+    }
+
+    pub(super) fn content_opacity(&self) -> f32 {
+        self.sample(self.content, CONTENT)
+    }
+
+    pub(super) fn popup_opacity(&self) -> f32 {
+        self.sample(self.popup, CONTENT)
+    }
+
+    pub(super) fn nav_marker(&mut self, target: Option<f32>) -> Option<Pixels> {
+        self.nav = target.map(|target| {
+            let mut marker = self.nav.unwrap_or_else(|| Tween::at(target, self.now));
+            if self.enabled && self.pointer {
+                marker.retarget(target, self.now, NAV);
+                marker
+            } else {
+                Tween::at(target, self.now)
+            }
+        });
+        self.nav.map(|marker| px(self.sample(marker, NAV)))
+    }
+
+    pub(super) fn toggle_offset(&self, id: usize, enabled: bool) -> Pixels {
+        let target = if enabled { 18. } else { 0. };
+        let mut switches = self.switches.borrow_mut();
+        let knob = switches
+            .entry(id)
+            .or_insert_with(|| Tween::at(target, self.now));
+        if self.enabled && self.pointer {
+            knob.retarget(target, self.now, TOGGLE);
+        } else {
+            *knob = Tween::at(target, self.now);
+        }
+        px(self.sample(*knob, TOGGLE))
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.active.get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retargeting_in_both_directions_starts_at_the_painted_position() {
+        let start = Instant::now();
+        let halfway = start + NAV / 2;
+        let mut value = Tween::at(0., start);
+        value.retarget(41., start, NAV);
+        let painted = value.value(halfway, NAV);
+        assert!((0. ..41.).contains(&painted));
+        value.retarget(0., halfway, NAV);
+        assert_eq!(value.value(halfway, NAV), painted);
+        let finish = halfway + NAV;
+        assert_eq!(value.value(finish, NAV), 0.);
+        assert!(!value.active(finish, NAV));
+    }
+
+    #[test]
+    fn keyboard_and_disabled_motion_use_the_destination_immediately() {
+        let mut motion = Motion::default();
+        motion.begin(true);
+        motion.enter_content(false);
+        assert_eq!(motion.content_opacity(), 1.);
+        assert_eq!(motion.toggle_offset(7, false), px(0.));
+        motion.input(true);
+        assert_eq!(motion.toggle_offset(7, true), px(0.));
+        assert!(motion.pending());
+        motion.begin(false);
+        assert_eq!(motion.toggle_offset(7, true), px(18.));
+        assert!(!motion.pending());
+    }
+
+    #[test]
+    fn cursor_wraps_without_changing_the_checked_value() {
+        for len in [2, 9] {
+            assert_eq!(menu_cursor(0, len, "up"), Some(len - 1));
+            assert_eq!(menu_cursor(len - 1, len, "down"), Some(0));
+            assert_eq!(menu_cursor(1, len, "home"), Some(0));
+            assert_eq!(menu_cursor(0, len, "end"), Some(len - 1));
+            assert_eq!(menu_cursor(1, len, "escape"), None);
+        }
+    }
+
+    #[test]
+    fn popup_prefers_the_trigger_edges_then_fits_the_client() {
+        let viewport = gpui::size(px(640.), px(480.));
+        let menu = gpui::size(px(144.), px(226.));
+        let trigger = |x, y| Bounds::new(point(px(x), px(y)), gpui::size(px(126.), px(36.)));
+        assert_eq!(
+            menu_bounds(trigger(470., 90.), menu, viewport).origin,
+            point(px(452.), px(130.))
+        );
+        assert_eq!(
+            menu_bounds(trigger(470., 398.), menu, viewport).origin,
+            point(px(452.), px(168.))
+        );
+        assert_eq!(
+            menu_bounds(trigger(555., 210.), menu, viewport).origin,
+            point(px(492.), px(250.))
+        );
+        assert_eq!(
+            menu_bounds(trigger(-29., 211.), menu, viewport).origin,
+            point(px(4.), px(251.))
+        );
+    }
+
+    #[test]
+    fn long_menu_scrolls_without_covering_its_trigger_or_leaving_its_client() {
+        let trigger = Bounds::new(point(px(18.), px(110.)), size(px(116.), px(31.)));
+        let viewport = size(px(146.), px(216.));
+        let desired = size(px(196.), px(250.));
+        let menu = menu_bounds(trigger, desired, viewport);
+        assert_eq!(menu.origin, point(px(4.), px(4.)));
+        assert_eq!(menu.size, size(px(138.), px(102.)));
+        assert_eq!(menu.bottom() + px(4.), trigger.top());
+    }
+
+    #[test]
+    fn sidebar_motion_is_visual_only_and_interrupts_immediately() {
+        let now = Instant::now();
+        assert_eq!(sidebar_opacity(Some(now), now, true), (0.88, true));
+        let (middle, active) = sidebar_opacity(Some(now), now + CONTENT / 2, true);
+        assert!(active && middle > 0.88 && middle < 1.);
+        assert_eq!(sidebar_opacity(Some(now), now + CONTENT, true), (1., false));
+        assert_eq!(sidebar_opacity(Some(now), now, false), (1., false));
+        assert_eq!(sidebar_opacity(None, now, true), (1., false));
+    }
+
+    #[test]
+    fn session_chrome_reflects_native_status_without_holdover() {
+        let opening = Session::Idle.observe(1);
+        assert_eq!(opening, Session::Opening);
+        let playing = opening.observe(2);
+        assert_eq!(playing, Session::Video);
+        assert_eq!(playing.observe(3), Session::Video);
+        assert_eq!(playing.observe(1), Session::Reopening);
+        let failed = playing.observe(6);
+        assert_eq!(failed, Session::Failed);
+        assert_eq!(failed.observe(1), Session::Reopening);
+        assert_eq!(failed.observe(0), Session::Idle);
+    }
+}

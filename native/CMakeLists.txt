@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.24)
+project(psflow_native LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "PSFlow needs Windows x64 and MSVC")
+endif()
+
+set(VEYRA_SOURCE_DIR "" CACHE PATH "Verified Veyra 2.2.2 corresponding source")
+if(NOT EXISTS "${VEYRA_SOURCE_DIR}/src/pipeline/VfgBackend.cpp")
+  message(FATAL_ERROR "Prepare the pinned Veyra 2.2.2 corresponding source first")
+endif()
+find_package(Git REQUIRED)
+execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${VEYRA_SOURCE_DIR}" apply --reverse --check
+  "${CMAKE_CURRENT_SOURCE_DIR}/remote-vfg.patch" RESULT_VARIABLE overlay_status)
+if(NOT overlay_status EQUAL 0)
+  message(FATAL_ERROR "Run native/prepare-engine.ps1 to prepare the patched engine")
+endif()
+file(SHA256 "${VEYRA_SOURCE_DIR}/src/remoteplay/ControllerInput.cpp" pad_source_hash)
+file(SHA256 "${VEYRA_SOURCE_DIR}/include/veyra/remoteplay/ControllerInput.h" pad_header_hash)
+if(NOT pad_source_hash STREQUAL "fcf087ec9a3d2e821cc6e3c0ed88378d5715cbeb5be73876a14281da34360ee0" OR
+   NOT pad_header_hash STREQUAL "5d6171d849eeef310eafba71527a581a5127cff20eea236f7ba6ff486371a2cb")
+  message(FATAL_ERROR "Run native/prepare-engine.ps1 to preserve the baseline controller implementation")
+endif()
+
+set(VEYRA_BUILD_QML_UI OFF CACHE BOOL "No Qt in the GPUI bridge" FORCE)
+set(VEYRA_BUILD_QT_PROBE OFF CACHE BOOL "No Qt in the GPUI bridge" FORCE)
+set(VEYRA_ENABLE_REMOTEPLAY ON CACHE BOOL "Build the existing Remote Play path" FORCE)
+set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL ON)
+add_subdirectory("${VEYRA_SOURCE_DIR}" veyra EXCLUDE_FROM_ALL)
+
+if(NOT TARGET veyra_engine OR NOT TARGET SDL3::SDL3-static)
+  message(FATAL_ERROR "Provide the native engine dependencies and SDL3 3.4.14")
+endif()
+
+target_include_directories(veyra_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_library(portal_media SHARED ../media.cpp "${VEYRA_SOURCE_DIR}/src/remoteplay/ControllerInput.cpp")
+set_property(TARGET portal_media PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+target_compile_features(portal_media PRIVATE cxx_std_20)
+target_compile_options(portal_media PRIVATE /utf-8)
+target_compile_definitions(portal_media PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(portal_media PRIVATE veyra_engine chiaki-lib SDL3::SDL3-static comctl32 advapi32 crypt32)
+
+add_executable(remote_vfg_policy_test remote_vfg_policy_test.cpp)
+target_compile_features(remote_vfg_policy_test PRIVATE cxx_std_20)
+target_include_directories(remote_vfg_policy_test PRIVATE "${VEYRA_SOURCE_DIR}/include")
+enable_testing()
+add_test(NAME remote_vfg_policy COMMAND remote_vfg_policy_test)

@@ -1,0 +1,14 @@
+/target/
+/dist/
+/native/*
+!/native/CMakeLists.txt
+!/native/prepare-engine.ps1
+!/native/remote-vfg.patch
+!/native/remote_vfg_policy.h
+!/native/remote_vfg_policy_test.cpp
+/assets/ps5-studio.jpg
+*.dat
+*.dll
+*.exe
+*.lib
+*.log

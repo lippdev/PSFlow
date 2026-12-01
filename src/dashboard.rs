@@ -1,0 +1,2321 @@
+use super::*;
+use std::borrow::Cow;
+
+const NR_PRIMARY: &[&str] = &["nrLayers[0].sizePolicy", "nrLayers[0].model.intensity"];
+const NESTED_NAV_HEIGHT: f32 = 38.;
+const NESTED_NAV_GAP: f32 = 3.;
+
+fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
+    (min + ((max - min) * ratio.clamp(0., 1.) / step).round() * step).clamp(min, max)
+}
+
+pub(super) struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(match path {
+            "dualsense.svg" => Some(Cow::Borrowed(include_bytes!("../assets/dualsense.svg"))),
+            _ => None,
+        })
+    }
+
+    fn list(&self, _: &str) -> Result<Vec<SharedString>> {
+        Ok(vec!["dualsense.svg".into()])
+    }
+}
+
+impl Portal {
+    pub(super) fn page_header(
+        &self,
+        title: &'static str,
+        subtitle: &'static str,
+        width: f32,
+        searchable: bool,
+        reset: Option<ResetScope>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let heading = div()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px((width * 0.025).clamp(26., 32.)))
+                    .line_height(px(35.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .max_w(px(510.))
+                    .text_size(px(14.5))
+                    .line_height(px(21.))
+                    .text_color(rgb(MUTED))
+                    .child(subtitle),
+            );
+        let tools = div()
+            .ml_auto()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap_2()
+            .when(searchable, |d| {
+                d.child(
+                    div()
+                        .id("filter-settings")
+                        .track_focus(&self.search_focus)
+                        .w(px(220.))
+                        .h(px(36.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(CONTROL_BORDER))
+                        .bg(rgb(0x15171a))
+                        .focus(|d| d.border_color(rgb(FOCUS)))
+                        .cursor_text()
+                        .text_size(px(13.5))
+                        .text_color(rgb(if self.quality_query.is_empty() {
+                            MUTED
+                        } else {
+                            TEXT
+                        }))
+                        .child(if self.quality_query.is_empty() {
+                            "Filtrar ajustes…".into()
+                        } else {
+                            self.quality_query.clone()
+                        }),
+                )
+            })
+            .when_some(reset, |d, scope| {
+                d.child(Self::button(
+                    36_010,
+                    "Restaurar padrões",
+                    Action::AskReset(scope),
+                    cx,
+                ))
+            });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .justify_between()
+            .gap_4()
+            .pb(px(26.))
+            .child(heading)
+            .when(searchable || reset.is_some(), |d| d.child(tools))
+    }
+
+    pub(super) fn effect_health(&self, fg: bool) -> Div {
+        if !matches!(self.status, 2..=3) {
+            return div();
+        }
+        if fg
+            && self.setting_value("frameGenerationBackend") as u32 >= next_boost_fg::FIRST_EXTERNAL
+        {
+            let label = if !self.next_boost_fg.status.is_empty() {
+                self.next_boost_fg.status.as_str()
+            } else if self.setting_value("multiplier") <= 1. {
+                "Next Boost desligado"
+            } else {
+                "Next Boost preparado · abra a transmissão"
+            };
+            return div()
+                .text_sm()
+                .text_color(rgb(MUTED))
+                .child(label.to_owned());
+        }
+        let multiplier = self.effect_status & 15;
+        let requested = self.setting_value("multiplier") as i32;
+        let vfg = fg && self.setting_value("frameGenerationBackend") == 4.;
+        let nr_active = self.effect_status & 16 != 0;
+        let status = if self.effect_status & 32 != 0 {
+            "Aplicando configuração…".into()
+        } else if fg && requested > 1 && multiplier != requested {
+            format!(
+                "Solicitado {requested}× · aplicado {}×. Consulte o log para detalhes.",
+                multiplier.max(1)
+            )
+        } else if vfg && multiplier > 1 {
+            if self.effect_status & (1 << 15) == 0 {
+                if self.effect_status & 64 != 0 {
+                    "NVIDIA VFG interno não confirmado · consulte o log".into()
+                } else {
+                    format!("NVIDIA VFG interno · {multiplier}× · aguardando quadros gerados")
+                }
+            } else {
+                let protection = match (self.effect_status >> 16) & 15 {
+                    15 => "proteção do HUD ativa",
+                    1..=14 => "proteção do HUD parcial",
+                    0 if self.setting_value("hudLock") != 0. => "proteção do HUD indisponível",
+                    _ => "proteção do HUD desligada",
+                };
+                format!("NVIDIA VFG interno · {multiplier}× aplicado · {protection}")
+            }
+        } else if fg && multiplier > 1 {
+            format!("Ativo · {multiplier}× aplicado")
+        } else if !fg && nr_active {
+            "DLSS NR ativo no vídeo".into()
+        } else if !fg && self.setting_value("nr") != 0. {
+            "DLSS NR solicitado · aguardando confirmação do motor".into()
+        } else {
+            "Desligado na transmissão".into()
+        };
+        div().text_sm().text_color(rgb(MUTED)).child(status)
+    }
+
+    pub(super) fn setting_value(&self, path: &str) -> f32 {
+        let index = self.fields.iter().position(|f| f.path == path).unwrap();
+        self.values[index]
+    }
+
+    pub(super) fn applied_feedback(&self, i: usize, elapsed: std::time::Duration) -> String {
+        let status = self.effect_status;
+        let field = self.fields[i].path;
+        let wanted = self.values[i] as u32;
+        let (name, actual) = match field {
+            "nr" => ("DLSS 5", (status >> 4 & 1) as u32),
+            "sr" => ("Super-resolução", (status >> 7 & 1) as u32),
+            "srTarget" if status & 128 != 0 => {
+                ("Alvo de super-resolução", (status >> 11 & 7) as u32)
+            }
+            "srTarget" => ("Alvo de super-resolução", u32::MAX),
+            "antiAlias.enabled" => ("Antisserrilhamento", (status >> 8 & 1) as u32),
+            "antiAlias.method" => ("Filtro", (status >> 9 & 3) as u32),
+            "multiplier"
+                if self.setting_value("frameGenerationBackend") as u32
+                    >= next_boost_fg::FIRST_EXTERNAL =>
+            {
+                if self.next_boost_fg.status.starts_with("Falha")
+                    || self.next_boost_fg.status.contains("encerrou")
+                {
+                    return self.next_boost_fg.status.clone();
+                }
+                ("Frame Gen", self.next_boost_fg.applied_multiplier.max(1))
+            }
+            "multiplier" => (
+                "Frame Gen",
+                if status & (1 << 14) != 0 {
+                    (status & 15) as u32
+                } else {
+                    1
+                },
+            ),
+            _ => return String::new(),
+        };
+        if status & 32 == 0 && actual == wanted {
+            let value = match field {
+                "multiplier" if wanted > 1 => format!("{wanted}× ativo"),
+                "multiplier" => "desligado".into(),
+                "antiAlias.method" => ["FXAA", "SMAA", "MLAA", "DLAA"][wanted as usize].into(),
+                "srTarget" => ["1440p", "4K", "8K", "5K", "6K", "7K"][wanted as usize].into(),
+                _ if wanted == 0 => "desligado".into(),
+                _ => "ativo".into(),
+            };
+            format!("{name} · {value}")
+        } else if elapsed.as_secs() >= 5 {
+            if field == "multiplier" {
+                format!("Frame Gen · motor informa {}×", actual.max(1))
+            } else if status & 64 != 0 {
+                format!("{name} · motor sinalizou uma falha")
+            } else {
+                format!("{name} · sem confirmação do motor")
+            }
+        } else {
+            format!("{name} · aplicando…")
+        }
+    }
+
+    fn select_menu<L: Into<SharedString>>(
+        &self,
+        trigger: Stateful<Div>,
+        spec: chrome::MenuSpec,
+        selected: usize,
+        options: impl IntoIterator<Item = L>,
+        quick: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let open = self
+            .menu
+            .as_ref()
+            .filter(|menu| menu.spec == spec && (menu.window != self.main_window.into()) == quick);
+        let open_chevron = open.is_some();
+        let trigger = trigger.gap(px(8.)).child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let center = bounds.center();
+                    let direction = if open_chevron { -1. } else { 1. };
+                    let mut path = PathBuilder::stroke(px(1.5));
+                    path.move_to(point(center.x - px(4.), center.y - px(2. * direction)));
+                    path.line_to(point(center.x, center.y + px(2. * direction)));
+                    path.line_to(point(center.x + px(4.), center.y - px(2. * direction)));
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(TEXT));
+                    }
+                },
+            )
+            .size(px(12.))
+            .flex_shrink_0(),
+        );
+        let full = matches!(spec, chrome::MenuSpec::Mode { .. })
+            || quick
+                && matches!(spec, chrome::MenuSpec::Setting { field, .. } if self.fields[field].path == "frameGenerationBackend");
+        let wrapper = div()
+            .relative()
+            .when(!quick, |d| d.flex_shrink_0())
+            .when(quick, |d| d.min_w_0().max_w_full())
+            .when(full, |d| d.w_full())
+            .when(matches!(spec, chrome::MenuSpec::Mode { .. }), |d| {
+                d.max_w(px(380.))
+            })
+            .child(trigger);
+        let Some(open) = open else {
+            return wrapper.into_any_element();
+        };
+        let trigger_bounds = Rc::new(std::cell::Cell::new(Bounds::default()));
+        let bounds = trigger_bounds.clone();
+        let outside = trigger_bounds.clone();
+        let bitrate = spec == chrome::MenuSpec::Bitrate;
+        let row_height = if bitrate { 24. } else { 30. };
+        let menu = div()
+            .id("chrome-menu")
+            .track_focus(&self.menu_focus)
+            .track_scroll(&open.scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(CONTROL_BORDER))
+            .bg(rgb(BACKGROUND))
+            .p_1()
+            .opacity(if quick {
+                1.
+            } else {
+                self.chrome.popup_opacity()
+            })
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(move |p, event: &MouseDownEvent, w, cx| {
+                if !outside.get().contains(&event.position) {
+                    p.close_menu(w, true);
+                    cx.notify();
+                }
+            }))
+            .children(options.into_iter().enumerate().map(|(i, label)| {
+                Self::menu_item(
+                    i,
+                    label,
+                    selected == i,
+                    open.cursor == i,
+                    self.menu_action(spec, i),
+                    cx,
+                )
+                .min_h(px(row_height))
+                .flex_shrink_0()
+            }));
+
+        wrapper
+            .child(
+                canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                deferred(chrome::MenuAnchor {
+                    menu: Some(menu),
+                    trigger: trigger_bounds,
+                    minimum: size(
+                        px(if bitrate { 144. } else { 184. }),
+                        px(row_height * spec.len() as f32 + 10.),
+                    ),
+                })
+                .with_priority(2),
+            )
+            .into_any_element()
+    }
+
+    fn menu_item(
+        id: usize,
+        label: impl Into<SharedString>,
+        checked: bool,
+        focused: bool,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(("menu-option", id))
+            .min_h(px(24.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .border_1()
+            .border_color(if focused {
+                rgb(FOCUS).into()
+            } else {
+                transparent_black()
+            })
+            .rounded_md()
+            .bg(rgb(if checked { BUTTON_HOVER } else { BUTTON }))
+            .hover(|d| d.bg(rgb(BUTTON_HOVER)))
+            .cursor_pointer()
+            .text_size(px(13.5))
+            .font_weight(if checked {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .child(div().min_w_0().child(label.into()))
+            .when(checked, |d| d.child(div().flex_shrink_0().child("✓")))
+            .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
+                p.chrome.input(!event.is_keyboard());
+                p.act(action, w, cx);
+            }))
+    }
+
+    fn player_pill(value: impl Into<SharedString>, color: Option<u32>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(5.))
+            .rounded_full()
+            .bg(rgb(0x191b24))
+            .border_1()
+            .border_color(rgb(CONTROL_BORDER))
+            .text_size(px(12.))
+            .text_color(rgb(TEXT))
+            .when_some(color, |d, color| {
+                d.child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+            })
+            .child(value.into())
+    }
+
+    pub(super) fn quick_panel(&self, opacity: f32, cx: &Context<Self>) -> impl IntoElement {
+        let pip_blocked = self.next_boost_blocks_pip();
+        let measured_fps =
+            player::motion_metric(self.next_boost_fg.final_fps, &self.next_boost_fg.status);
+        let stats = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_shrink_0()
+            .flex_wrap()
+            .gap_1()
+            .child(
+                Self::player_pill(
+                    player::source_label(self.local_preview, self.status),
+                    Some(if !self.local_preview && self.status == 2 {
+                        0x30d158
+                    } else {
+                        MUTED
+                    }),
+                )
+                .px_2(),
+            )
+            .when(!self.local_preview && matches!(self.status, 2..=3), |d| {
+                d.child(Self::player_pill(format!("{} Mbps", self.bitrate), None).px_2())
+            })
+            .when_some(measured_fps.as_ref(), |d, fps| {
+                d.child(Self::player_pill(fps.clone(), None).px_2())
+            });
+        let image = [
+            "nr",
+            "antiAlias.enabled",
+            "antiAlias.method",
+            "sr",
+            "srTarget",
+            "videoHdr.enabled",
+        ]
+        .into_iter()
+        .fold(div().w_full().min_w_0().flex().flex_col(), |body, path| {
+            body.child(self.effect_fields("Ajustes rápidos", |f| f.path == path, cx))
+        });
+        let frame_gen = self.effect_fields(
+            "Ajustes rápidos",
+            |f| {
+                matches!(
+                    f.path,
+                    "frameGenerationBackend"
+                        | "multiplier"
+                        | "finalFpsOnly"
+                        | "nextBoostHud"
+                        | "nextBoostLowDelay"
+                )
+            },
+            cx,
+        );
+        let card = |label, body| {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(BORDER))
+                .px_2()
+                .py_1()
+                .child(
+                    div()
+                        .py_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(13.))
+                        .child(label),
+                )
+                .child(body)
+        };
+
+        div()
+            .opacity(opacity)
+            .id("quick-settings")
+            .size_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .tab_group()
+            .bg(rgb(0x101218))
+            .border_r_1()
+            .border_color(rgb(CONTROL_BORDER))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Ajustes rápidos"),
+                    )
+                    .child(
+                        Self::button(
+                            9115,
+                            if self.pinned { "Soltar" } else { "Fixar" },
+                            Action::PinQuick,
+                            cx,
+                        )
+                        .min_h(px(30.))
+                        .px_2()
+                        .text_size(px(12.))
+                        .when(self.pinned, |d| d.bg(rgb(TEXT)).text_color(rgb(BACKGROUND))),
+                    )
+                    .child(
+                        Self::button(9102, "×", Action::CloseQuick, cx)
+                            .size(px(30.))
+                            .min_h(px(30.))
+                            .px_0()
+                            .text_size(px(17.)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("quick-scroll")
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.quick_scroll)
+                    .on_scroll_wheel(cx.listener(|p, _, w, cx| {
+                        if p.menu_in(w) {
+                            p.close_menu(w, true);
+                            cx.notify();
+                        }
+                    }))
+                    .child(stats)
+                    .child(card("Frame Generation", frame_gen))
+                    .when(measured_fps.is_none(), |d| {
+                        d.child(self.effect_health(true))
+                    })
+                    .when(pip_blocked || self.pip_tick.is_none(), |d| {
+                        d.child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
+                            if pip_blocked {
+                                "PiP indisponível com Next Boost ativo."
+                            } else {
+                                "PiP requer uma ponte de vídeo compatível."
+                            },
+                        ))
+                    })
+                    .when(!pip_blocked, |d| {
+                        d.child(
+                            Self::button(
+                                9103,
+                                if self.pip_tick.is_some() {
+                                    "Voltar com PiP · F9"
+                                } else {
+                                    "Voltar à visão geral"
+                                },
+                                if self.pip_tick.is_some() {
+                                    Action::TogglePip
+                                } else {
+                                    Action::Page(Page::Session)
+                                },
+                                cx,
+                            )
+                            .min_w_0()
+                            .min_h(px(30.))
+                            .justify_start()
+                            .px_2(),
+                        )
+                    })
+                    .when(!self.feedback_text.is_empty(), |d| {
+                        d.child(div().text_sm().child(self.feedback_text.clone()))
+                    })
+                    .when(
+                        !self.notice.is_empty()
+                            && !matches!(self.notice.as_str(), PIP_NEXT_BOOST | PIP_OLD_BRIDGE),
+                        |d| {
+                            d.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(MUTED))
+                                    .child(self.notice.clone()),
+                            )
+                        },
+                    )
+                    .child(card("Imagem", image))
+                    .child(self.advanced(
+                        44_000,
+                        "player-cadence",
+                        "Diagnóstico de cadência",
+                        || {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(Self::button(
+                                    9110,
+                                    if self.capturing {
+                                        "Medindo cadência…"
+                                    } else {
+                                        "Medir cadência · 15 s"
+                                    },
+                                    Action::CaptureCadence,
+                                    cx,
+                                ))
+                                .when(!self.capture_message.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(MUTED))
+                                            .child(self.capture_message.clone()),
+                                    )
+                                })
+                                .when(self.report.is_some(), |d| {
+                                    d.child(Self::button(
+                                        9111,
+                                        "Abrir relatório",
+                                        Action::OpenReport,
+                                        cx,
+                                    ))
+                                })
+                        },
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(rgb(BORDER))
+                            .child(Self::button(
+                                9101,
+                                if self.fullscreen {
+                                    "Sair da tela cheia · F11"
+                                } else {
+                                    "Tela cheia · F11"
+                                },
+                                Action::Fullscreen,
+                                cx,
+                            ))
+                            .child(
+                                Self::button(
+                                    9104,
+                                    if self.local_preview {
+                                        "Encerrar vídeo"
+                                    } else {
+                                        "Desconectar sessão"
+                                    },
+                                    Action::Stop,
+                                    cx,
+                                )
+                                .bg(rgb(0x291919))
+                                .border_color(rgb(0x503030))
+                                .text_color(rgb(0xff827b)),
+                            ),
+                    ),
+            )
+    }
+
+    pub(super) fn pip_card(&self, rect: PipRect, cx: &Context<Self>) -> Div {
+        let border = PipRect::BORDER;
+        div()
+            .absolute()
+            .left(px((rect.x - border) as f32))
+            .top(px((rect.y - border) as f32))
+            .w(px((rect.width + 2 * border) as f32))
+            .border_1()
+            .border_color(rgb(CONTROL_BORDER))
+            .bg(rgb(PANEL))
+            .shadow_lg()
+            .child(div().w_full().h(px(rect.height as f32)).bg(rgb(0x000000)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .h(px(PipRect::FOOTER as f32))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(rgb(MUTED))
+                            .child(player::source_label(self.local_preview, self.status)),
+                    )
+                    .child(
+                        Self::button(9117, "Expandir", Action::Page(Page::Stream), cx)
+                            .min_h(px(30.))
+                            .px_2()
+                            .text_xs(),
+                    )
+                    .child(
+                        Self::button(9118, "Encerrar", Action::Stop, cx)
+                            .min_h(px(30.))
+                            .px_2()
+                            .text_xs(),
+                    ),
+            )
+    }
+
+    fn effect_fields(
+        &self,
+        group: &'static str,
+        visible: impl Fn(&quality::Field) -> bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut body = div().flex().flex_col().w_full().min_w_0();
+        let backend = self.setting_value("frameGenerationBackend") as u32;
+        let aa_method = self.setting_value("antiAlias.method") as u32;
+        let quick = group == "Ajustes rápidos";
+        for (i, field) in self.fields.iter().enumerate().filter(|(_, f)| {
+            if quick {
+                match f.path {
+                    "nr"
+                    | "sr"
+                    | "multiplier"
+                    | "antiAlias.enabled"
+                    | "videoHdr.enabled"
+                    | "frameGenerationBackend"
+                    | "finalFpsOnly"
+                    | "nextBoostHud"
+                    | "nextBoostLowDelay" => true,
+                    "srTarget" => self.setting_value("sr") != 0.,
+                    "antiAlias.method" => self.setting_value("antiAlias.enabled") != 0.,
+                    _ => false,
+                }
+            } else {
+                match group {
+                    "Redução de ruído" => {
+                        f.group == "Ruído e AA" && !f.path.starts_with("antiAlias.")
+                    }
+                    "Antisserrilhamento" => {
+                        f.group == "Ruído e AA" && f.path.starts_with("antiAlias.")
+                    }
+                    _ => f.group == group,
+                }
+            }
+        }) {
+            if !visible(field) {
+                continue;
+            }
+            let value = self.values[i];
+            let applicable = match field.path {
+                _ if group == "Frame Generation" && backend >= next_boost_fg::FIRST_EXTERNAL => {
+                    matches!(
+                        field.path,
+                        "frameGenerationBackend"
+                            | "multiplier"
+                            | "finalFpsOnly"
+                            | "nextBoostHud"
+                            | "nextBoostLowDelay"
+                    )
+                }
+                "finalFpsOnly" | "nextBoostHud" | "nextBoostLowDelay" => {
+                    backend >= next_boost_fg::FIRST_EXTERNAL
+                }
+                "vfgQuality" | "vfgAutoRegulate" => backend == 4,
+                "fgMotion" => !matches!(backend, 4 | 6 | 7),
+                "hudLock" => backend != 1,
+                "antiAlias.quality" => aa_method <= 1,
+                "antiAlias.temporal" => aa_method == 1,
+                "antiAlias.historyWeight" | "antiAlias.historyRejection" => {
+                    aa_method == 1 && self.setting_value("antiAlias.temporal") > 0.
+                }
+                "antiAlias.mlaaThreshold" | "antiAlias.mlaaStrength" => aa_method == 2,
+                _ => true,
+            };
+            if !applicable {
+                continue;
+            }
+            let external = backend >= next_boost_fg::FIRST_EXTERNAL;
+            if field.path == "frameGenerationBackend" {
+                let choices = ["Interno", "Externo · Captura Next Boost"];
+                let selected = usize::from(external);
+                body = body.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .py_2()
+                        .when(quick, |d| d.gap_1().py_1())
+                        .border_b_1()
+                        .border_color(rgb(BORDER))
+                        .child(if quick {
+                            Self::row_copy("Modo", "")
+                        } else {
+                            Self::row_copy("Modo de aplicação", "Interno integra direto no pipeline; Externo captura o vídeo final.")
+                        })
+                        .child(self.select_menu(
+                            Self::button_base(31_000, Action::OpenMenu(chrome::MenuSpec::Mode { field: i }), cx)
+                                .child(div().min_w_0().child(choices[selected]))
+                                .w_full()
+                                .max_w(px(380.))
+                                .when(quick, |d| d.min_w_0().min_h(px(31.)).px_2().text_size(px(13.)))
+                                .justify_between(),
+                            chrome::MenuSpec::Mode { field: i },
+                            selected,
+                            choices,
+                            quick,
+                            cx,
+                        )),
+                );
+            }
+            let (label, options): (&str, &[&str]) = match field.path {
+                "frameGenerationBackend" if external => (
+                    "Gerador",
+                    &["Next Boost FG", "NVIDIA DLSS MFG", "Intel XeSS MFG"],
+                ),
+                "frameGenerationBackend" => (
+                    "Gerador",
+                    &[
+                        "NVIDIA DLSS FG",
+                        "Intel XeSS FG",
+                        "AMD FSR 3.1",
+                        "AMD FSR 4 ML",
+                        "NVIDIA VFG (interno)",
+                        "ANR FG",
+                        "AMD FRC",
+                        "RIFE",
+                    ],
+                ),
+                "nrRuntime" => (
+                    "DLL do DLSS 5",
+                    &["Otimizada · RTX 20, 30 e 40", "Original do pacote · RTX 50"],
+                ),
+                "finalFpsOnly" => (
+                    if quick {
+                        "Contador FPS"
+                    } else {
+                        "Contador de FPS"
+                    },
+                    if quick {
+                        &["Real → saída", "Só saída"]
+                    } else {
+                        &["Real / saída com geração", "Somente FPS final"]
+                    },
+                ),
+                "fgMotion" | "nrMotion" | "srMotion" => (
+                    "Fonte de movimento",
+                    &["Sem movimento", "Fluxo óptico", "Automático"],
+                ),
+                "vfgQuality" => (
+                    "Qualidade VFG",
+                    &[
+                        "Baixa",
+                        "Média",
+                        "Alta",
+                        "Alta + média",
+                        "Alta + baixa",
+                        "Média + baixa",
+                    ],
+                ),
+                "multiplier" => (
+                    "Multiplicador",
+                    &["Desligado", "2×", "3×", "4×", "5×", "6×", "7×", "8×"]
+                        [..quality::fg_limit(backend) as usize],
+                ),
+                "antiAlias.quality" if aa_method == 0 => {
+                    ("Qualidade AA", &["Média", "Alta", "Ultra"])
+                }
+                "antiAlias.quality" => ("Qualidade AA", &["Baixa", "Média", "Alta", "Ultra"]),
+                "nrReuse" => (
+                    "Reutilização de quadros",
+                    &[
+                        "Desligada",
+                        "Automática",
+                        "A cada 2 quadros",
+                        "A cada 3 quadros",
+                        "A cada 4 quadros",
+                    ],
+                ),
+                "srTarget" | "dualSrTarget" => (
+                    if field.path == "srTarget" {
+                        "Resolução de saída"
+                    } else {
+                        "Saída da segunda etapa"
+                    },
+                    &["1440p · QHD", "4K", "8K", "5K", "6K", "7K"],
+                ),
+                "srOutput" => (
+                    "Saída após SR",
+                    &[
+                        "Manter alvo",
+                        "Resolução original",
+                        "1440p",
+                        "4K",
+                        "5K",
+                        "6K",
+                        "7K",
+                    ],
+                ),
+                "srPrescale" => (
+                    "Pré-escala",
+                    &["Desligada", "720p", "900p", "1080p", "1440p"],
+                ),
+                "videoSrQuality" | "dualSrQuality" => (
+                    "Algoritmo",
+                    &[
+                        "DLSS",
+                        "RTX · Baixo",
+                        "RTX · Médio",
+                        "RTX · Alto",
+                        "RTX · Ultra",
+                        "FSR",
+                    ],
+                ),
+                _ if field.path.ends_with(".sizePolicy") => (
+                    "Resolução de processamento",
+                    &["1080p · padrão", "Nativa", "480p", "720p", "900p", "1440p"],
+                ),
+                "lowLatency" => (
+                    "Ordem do processamento",
+                    &["Depois do upscaling", "Antes do upscaling"],
+                ),
+                "antiAlias.method" => ("Método", &["FXAA", "SMAA", "MLAA", "DLAA"]),
+                "antiAlias.temporal" => ("Acumulação temporal", &["Desligada", "T2x", "4x"]),
+                "nrLayerCount" => ("Camadas de DLSS NR", &[]),
+                "nrHoldStrength" => ("Estabilização", &[]),
+                _ => (field.label, &[]),
+            };
+            let label = if quick {
+                match field.path {
+                    "nr" => "DLSS 5",
+                    "sr" => "Super-resolução",
+                    "multiplier" => "Multiplicador",
+                    "antiAlias.enabled" => "Suavizar bordas",
+                    "antiAlias.method" => "Filtro",
+                    "videoHdr.enabled" => "HDR de vídeo",
+                    _ => label,
+                }
+            } else {
+                label
+            };
+            let toggle =
+                options.is_empty() && field.min == 0. && field.max == 1. && field.step == 1.;
+            if matches!(field.path, "nextBoostHud" | "nextBoostLowDelay") {
+                let on = value != 0.;
+                let hud = field.path == "nextBoostHud";
+                let status = if hud {
+                    self.next_boost_fg
+                        .hud_status(on, backend, self.setting_value("multiplier"))
+                } else {
+                    self.next_boost_fg.queue_status()
+                };
+                let row = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(Self::row_copy(
+                        if hud { "Proteção do HUD" } else { "Fila" },
+                        "",
+                    ))
+                    .child(
+                        Self::button(
+                            i * 2 + 1,
+                            match (hud, on) {
+                                (true, true) => "Ligada",
+                                (true, false) => "Desligada",
+                                (false, true) => "Menor atraso",
+                                (false, false) => "Padrão",
+                            },
+                            Action::Change(i, if on { -1. } else { 1. }),
+                            cx,
+                        )
+                        .min_w_0()
+                        .max_w_full()
+                        .min_h(px(31.))
+                        .px_2()
+                        .text_size(px(13.)),
+                    );
+                body = body.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(rgb(BORDER))
+                        .child(row)
+                        .when(!status.is_empty() && (!hud || status != "Desligada"), |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(MUTED))
+                                    .child(status),
+                            )
+                        })
+                        .when(hud, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(MUTED))
+                                    .child("Alterar reinicia a captura."),
+                            )
+                        }),
+                );
+                continue;
+            }
+            let mut row = if quick {
+                let stack = field.path == "frameGenerationBackend";
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .gap_1()
+                    .py_1()
+                    .min_h(px(37.))
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .when(stack, |d| d.flex_col())
+                    .when(!stack, |d| d.items_center().flex_wrap())
+                    .child(
+                        Self::row_copy(label, "")
+                            .when(stack, |d| d.flex_none())
+                            .when(field.path == "multiplier", |d| d.min_w(px(88.))),
+                    )
+            } else {
+                Self::setting_row(label, Self::field_hint(field.path))
+            };
+            if toggle {
+                row = row.child(Self::switch(
+                    i * 2 + 1,
+                    value != 0.,
+                    Action::Change(i, if value == 0. { 1. } else { -1. }),
+                    (!quick).then_some(&self.chrome),
+                    cx,
+                ));
+            } else if !options.is_empty() {
+                let min = if field.path == "frameGenerationBackend" && external {
+                    next_boost_fg::FIRST_EXTERNAL as f32
+                } else {
+                    field.min
+                };
+                let selected = (value - min) as usize;
+                let spec = chrome::MenuSpec::Setting {
+                    field: i,
+                    first: min,
+                    count: options.len(),
+                };
+                let trigger = Self::button_base(i * 2 + 1, Action::OpenMenu(spec), cx)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(options.get(selected).copied().unwrap_or("Selecionar")),
+                    )
+                    .min_w(px(if quick {
+                        0.
+                    } else if field.path == "frameGenerationBackend" {
+                        214.
+                    } else {
+                        126.
+                    }))
+                    .when(quick, |d| {
+                        d.max_w_full()
+                            .min_h(px(31.))
+                            .px_2()
+                            .text_size(px(13.))
+                            .when(field.path == "frameGenerationBackend", |d| d.w_full())
+                    })
+                    .justify_between()
+                    .when(!quick, |trigger| {
+                        trigger.focus(|d| d.shadow(chrome::focus_ring()))
+                    });
+                row = row.child(self.select_menu(
+                    trigger,
+                    spec,
+                    selected,
+                    options.iter().copied(),
+                    quick,
+                    cx,
+                ));
+                body = body.child(row.relative());
+                continue;
+            } else if field.step < 1. && !quick {
+                row = row.child(Self::range(i, field, value, cx));
+            } else {
+                let display = value.to_string();
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .h(px(36.))
+                        .border_1()
+                        .border_color(rgb(CONTROL_BORDER))
+                        .rounded_lg()
+                        .bg(rgb(BUTTON))
+                        .child(Self::step_button(
+                            i * 2 + 1,
+                            "−",
+                            Action::Change(i, -1.),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .min_w(px(46.))
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(rgb(CONTROL_BORDER))
+                                .child(display),
+                        )
+                        .child(Self::step_button(i * 2 + 2, "+", Action::Change(i, 1.), cx)),
+                );
+            }
+            body = body.child(row);
+        }
+        body
+    }
+
+    fn row_copy(title: &'static str, detail: &'static str) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+            .when(!detail.is_empty(), |d| {
+                d.child(
+                    div()
+                        .mt(px(2.))
+                        .text_size(px(12.5))
+                        .line_height(px(17.))
+                        .text_color(rgb(MUTED))
+                        .child(detail),
+                )
+            })
+    }
+
+    fn setting_row(title: &'static str, detail: &'static str) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .min_h(px(if detail.is_empty() { 52. } else { 65. }))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(Self::row_copy(title, detail))
+    }
+
+    fn field_hint(path: &str) -> &'static str {
+        match path {
+            "srTarget" => "Resolução final exibida na tela após o upscale.",
+            "videoSrQuality" => "DLSS entrega nitidez; RTX e FSR oferecem alternativas leves.",
+            "srMotion" => "Como o algoritmo estima movimento entre quadros consecutivos.",
+            "videoDenoise.luma" => "Suaviza granulação no brilho preservando contornos e texturas.",
+            "videoDenoise.chroma" => "Remove manchas de cor típicas de compressão de vídeo.",
+            "antiAlias.method" => "SMAA equilibra nitidez e desempenho; DLAA limpa as bordas.",
+            "antiAlias.quality" => "Nível de precisão na detecção de bordas serrilhadas.",
+            "antiAlias.temporal" => {
+                "Combina quadros anteriores para estabilizar serrilhados em movimento."
+            }
+            "lowLatency" => "Aplicar antes do upscaling reduz o custo na GPU mantendo boa nitidez.",
+            "nrLayers[0].sizePolicy" => {
+                "Resolução interna em que o modelo neural processa a imagem."
+            }
+            "nrLayers[0].model.intensity" => {
+                "Força geral da reconstrução neural na camada principal."
+            }
+            "nrLayerCount" => "Empilha múltiplas passagens neurais (1 a 4 camadas).",
+            "nrReuse" => "Reaproveita resultados neurais entre quadros para economizar GPU.",
+            "hudLock" => {
+                "No NVIDIA VFG, protege HUD, mira central e legendas do jogo nos quadros gerados."
+            }
+            "nextBoostHud" => {
+                "Protege o HUD do jogo nos quadros gerados pelo Next Boost. Requer um motor compatível."
+            }
+            "nextBoostLowDelay" => {
+                "Prioriza um atraso menor na saída do Next Boost. Pode reduzir a fluidez sob carga."
+            }
+            _ => "",
+        }
+    }
+
+    fn switch(
+        id: usize,
+        enabled: bool,
+        action: Action,
+        chrome: Option<&chrome::Motion>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        Self::action_target(id, action, cx)
+            .w(px(44.))
+            .h(px(26.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .when(enabled && chrome.is_none(), |d| d.justify_end())
+            .when(chrome.is_some(), |d| {
+                d.focus(|d| d.shadow(chrome::focus_ring()))
+            })
+            .p(px(3.))
+            .rounded_full()
+            .border_1()
+            .bg(rgb(if enabled { 0x30d158 } else { 0x272b36 }))
+            .border_color(rgb(if enabled { 0x4ade80 } else { CONTROL_BORDER }))
+            .child(
+                div()
+                    .size(px(18.))
+                    .rounded_full()
+                    .when_some(chrome, |knob, motion| {
+                        knob.relative().left(motion.toggle_offset(id, enabled))
+                    })
+                    .bg(rgb(if enabled { 0x0a1f12 } else { 0xcfd5e1 })),
+            )
+    }
+
+    fn step_button(
+        id: usize,
+        label: &'static str,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        Self::action_target(id, action, cx)
+            .w(px(32.))
+            .h_full()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(13.))
+            .text_color(rgb(MUTED))
+            .hover(|d| d.bg(rgb(BUTTON_HOVER)))
+            .child(label)
+    }
+
+    fn range(i: usize, field: &quality::Field, value: f32, cx: &Context<Self>) -> Div {
+        let (min, max, step) = (field.min, field.max, field.step);
+        let width = 150.;
+        let position = ((value - min) / (max - min)).clamp(0., 1.) * (width - 12.);
+        let portal = cx.entity().downgrade();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id(("range", i))
+                    .relative()
+                    .w(px(width))
+                    .h(px(28.))
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .rounded_md()
+                    .focus(|d| d.border_1().border_color(rgb(FOCUS)))
+                    .on_key_down(cx.listener(move |p, event: &KeyDownEvent, w, cx| {
+                        let action = match event.keystroke.key.as_str() {
+                            "left" | "down" => Action::Change(i, -1.),
+                            "right" | "up" => Action::Change(i, 1.),
+                            "home" => Action::ChooseSetting(i, min),
+                            "end" => Action::ChooseSetting(i, max),
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        p.act(action, w, cx);
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(11.))
+                            .w_full()
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(rgb(CONTROL_BORDER)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(11.))
+                            .w(px(position + 6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(rgb(ACCENT)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .left(px(position))
+                            .size(px(12.))
+                            .rounded_full()
+                            .bg(rgb(TEXT)),
+                    )
+                    .child(
+                        canvas(
+                            |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+                            move |bounds, hitbox, w, _| {
+                                w.on_mouse_event(move |event: &MouseDownEvent, phase, w, cx| {
+                                    if phase == DispatchPhase::Bubble
+                                        && event.button == MouseButton::Left
+                                        && hitbox.is_hovered(w)
+                                    {
+                                        let ratio = (f32::from(event.position.x - bounds.origin.x)
+                                            - 6.)
+                                            / (width - 12.);
+                                        let value = range_value(min, max, step, ratio);
+                                        let _ = portal.update(cx, |p, cx| {
+                                            p.act(Action::ChooseSetting(i, value), w, cx)
+                                        });
+                                    }
+                                })
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            )
+            .child(
+                div()
+                    .min_w(px(46.))
+                    .h(px(28.))
+                    .px_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(0x15171a))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .font_family("Consolas")
+                    .text_color(rgb(MUTED))
+                    .child(value.to_string()),
+            )
+    }
+
+    fn quiet_button(
+        id: usize,
+        label: &'static str,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        Self::action_target(id, action, cx)
+            .px(px(4.))
+            .py(px(6.))
+            .rounded_md()
+            .text_size(px(13.))
+            .text_color(rgb(MUTED))
+            .hover(|d| d.text_color(rgb(TEXT)))
+            .child(label)
+    }
+
+    fn tab(
+        id: usize,
+        label: impl Into<SharedString>,
+        active: bool,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        Self::action_target(id, action, cx)
+            .pb(px(10.))
+            .pt(px(6.))
+            .border_b_2()
+            .focus(|d| d.shadow(chrome::focus_ring()))
+            .border_color(if active {
+                rgb(TEXT).into()
+            } else {
+                rgba(0x00000000)
+            })
+            .text_size(px(13.5))
+            .text_color(rgb(if active { TEXT } else { MUTED }))
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .child(label.into())
+    }
+
+    fn flow_lead(
+        title: &'static str,
+        description: &'static str,
+        master: Option<Stateful<Div>>,
+    ) -> Div {
+        div()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .line_height(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .when_some(master, |d, control| d.child(control)),
+            )
+            .child(
+                div()
+                    .mt_2()
+                    .text_size(px(13.5))
+                    .line_height(px(20.))
+                    .text_color(rgb(MUTED))
+                    .child(description),
+            )
+    }
+
+    fn flow_layout(lead: Div, controls: Div, split: bool, divider: bool) -> Div {
+        div()
+            .w_full()
+            .flex()
+            .flex_shrink_0()
+            .items_start()
+            .when(!split, |d| d.flex_col())
+            .gap(px(if split { 40. } else { 18. }))
+            .pt(px(if divider { 28. } else { 6. }))
+            .pb(px(28.))
+            .when(divider, |d| d.border_t_1().border_color(rgb(BORDER)))
+            .child(if split {
+                lead.w(px(290.)).flex_shrink_0()
+            } else {
+                lead.w_full()
+            })
+            .child(if split {
+                controls.min_w_0().flex_1()
+            } else {
+                controls.min_w_0().w_full()
+            })
+    }
+
+    fn master(&self, key: &str, cx: &Context<Self>) -> Stateful<Div> {
+        let i = self
+            .fields
+            .iter()
+            .position(|field| field.path == key)
+            .unwrap();
+        let enabled = if key == "multiplier" {
+            self.values[i] > 1.
+        } else {
+            self.values[i] != 0.
+        };
+        Self::switch(
+            41_000 + i,
+            enabled,
+            if key == "multiplier" {
+                Action::ToggleFg
+            } else {
+                Action::Change(i, if enabled { -1. } else { 1. })
+            },
+            Some(&self.chrome),
+            cx,
+        )
+    }
+
+    fn dim_controls(body: Div, enabled: bool) -> Div {
+        if enabled {
+            body
+        } else {
+            body.opacity(0.52).hover(|d| d.opacity(0.88))
+        }
+    }
+
+    fn advanced(
+        &self,
+        id: usize,
+        key: &'static str,
+        label: &'static str,
+        body: impl FnOnce() -> Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        let expanded = self.expanded_effects.contains(key);
+        div()
+            .pt(px(4.))
+            .child(
+                Self::quiet_button(id, label, Action::ToggleEffectGroup(key), cx)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(if expanded { "⌃" } else { "⌄" }),
+            )
+            .when(expanded, |d| d.child(body()))
+    }
+
+    pub(super) fn filters_page(&self, split: bool, cx: &Context<Self>) -> Div {
+        const UPSCALE: &[&str] = &["srTarget", "videoSrQuality", "srMotion"];
+        let mut body = div().flex().flex_col()
+            .child(Self::flow_layout(
+                Self::flow_lead("Super-resolução",
+                    "Amplia a imagem recebida do PS5 para 1440p ou 4K usando IA ou filtros rápidos, aumentando a nitidez sem consumir mais banda da rede.",
+                    Some(self.master("sr", cx))),
+                Self::dim_controls(
+                    self.effect_fields("Super-resolução", |f| UPSCALE.contains(&f.path), cx)
+                        .child(self.advanced(42_000, "upscale", "Ajustes avançados de upscale",
+                            || self.effect_fields("Super-resolução", |f| f.path != "sr" && !UPSCALE.contains(&f.path), cx), cx)),
+                    self.setting_value("sr") != 0.),
+                split, false))
+            .child(Self::flow_layout(
+                Self::flow_lead("Redução de ruído",
+                    "Suaviza granulação e artefatos de compressão da transmissão sem apagar texturas finas do jogo.",
+                    Some(self.master("videoDenoiseEnabled", cx))),
+                Self::dim_controls(self.effect_fields("Redução de ruído", |f| f.path != "videoDenoiseEnabled", cx),
+                    self.setting_value("videoDenoiseEnabled") != 0.),
+                split, true))
+            .child(Self::flow_layout(
+                Self::flow_lead("Antisserrilhamento",
+                    "Elimina bordas serrilhadas em linhas finas, vegetação e contornos de objetos durante o movimento.",
+                    Some(self.master("antiAlias.enabled", cx))),
+                Self::dim_controls(self.effect_fields("Antisserrilhamento", |f| f.path != "antiAlias.enabled", cx),
+                    self.setting_value("antiAlias.enabled") != 0.),
+                split, true));
+        let tabs = [
+            (
+                "HDR de vídeo",
+                "HDR",
+                "videoHdr.enabled",
+                "Ajuste a faixa dinâmica e o brilho da imagem.",
+            ),
+            (
+                "Beleza",
+                "Beleza",
+                "beauty.enabled",
+                "Ajuste a restauração de rosto e a suavização da pele.",
+            ),
+            (
+                "Proteção de áreas",
+                "Proteção NR",
+                "protection.enabled",
+                "Proteja áreas da reconstrução neural.",
+            ),
+            (
+                "Exclusão de efeitos",
+                "Exclusão de efeitos",
+                "exclusion.enabled",
+                "Exclua áreas do processamento da imagem.",
+            ),
+        ];
+        let mut strip = div()
+            .flex()
+            .flex_wrap()
+            .gap_5()
+            .border_b_1()
+            .border_color(rgb(BORDER));
+        for (i, &(label, _, _, _)) in tabs.iter().enumerate() {
+            strip = strip.child(Self::tab(
+                42_010 + i,
+                label,
+                self.filter_tab == i,
+                Action::ShowFilterTab(i),
+                cx,
+            ));
+        }
+        let (title, group, key, help) = tabs[self.filter_tab];
+        body = body.child(div().border_t_1().border_color(rgb(BORDER)).pt(px(28.))
+            .child(Self::flow_lead("Outros efeitos", "Ajustes complementares para telas HDR, suavização facial e áreas protegidas na imagem.", None))
+            .child(strip.mt_4())
+            .child(Self::flow_layout(Self::flow_lead(title, help, Some(self.master(key, cx))),
+                Self::dim_controls(self.effect_fields(group, |f| f.path != key, cx), self.setting_value(key) != 0.),
+                split, false).mt_4()));
+        body
+    }
+
+    pub(super) fn dlss_page(&self, split: bool, cx: &Context<Self>) -> Div {
+        let primary = self
+            .effect_fields("DLSS NR", |f| f.path == "lowLatency", cx)
+            .child(self.effect_fields("Camada NR 1", |f| NR_PRIMARY.contains(&f.path), cx));
+        let advanced = self
+            .effect_fields(
+                "DLSS NR",
+                |f| !matches!(f.path, "nr" | "lowLatency" | "nrRuntime"),
+                cx,
+            )
+            .child(self.advanced(
+                42_040,
+                "dlss",
+                "Ajustes adicionais do DLSS",
+                || self.effect_fields("DLSS NR", |f| f.path == "nrRuntime", cx),
+                cx,
+            ));
+        let layers = ["Camada NR 1", "Camada NR 2", "Camada NR 3", "Camada NR 4"];
+        let count = (self.setting_value("nrLayerCount") as usize).clamp(1, layers.len());
+        let active = self.nr_layer.min(count - 1);
+        let mut tabs = div()
+            .flex()
+            .flex_wrap()
+            .gap_5()
+            .border_b_1()
+            .border_color(rgb(BORDER));
+        for i in 0..count {
+            tabs = tabs.child(Self::tab(
+                42_050 + i,
+                format!("Camada {}", i + 1),
+                i == active,
+                Action::ShowNrLayer(i),
+                cx,
+            ));
+        }
+        div().flex().flex_col()
+            .child(self.effect_health(false))
+            .child(Self::flow_layout(
+                Self::flow_lead("Reconstrução neural",
+                    "Eleva a nitidez e recupera microdetalhes da transmissão em tempo real. Para aliviar a GPU, mantenha o processamento antes do upscaling.",
+                    Some(self.master("nr", cx))),
+                Self::dim_controls(primary, self.setting_value("nr") != 0.), split, false))
+            .child(Self::flow_layout(
+                Self::flow_lead("Processamento avançado",
+                    "Controle quantas camadas neurais rodam em sequência, a fonte de movimento, a estabilização temporal e a reutilização de quadros.", None),
+                advanced, split, true))
+            .child(div().border_t_1().border_color(rgb(BORDER)).pt(px(30.))
+                .child(Self::flow_lead("Detalhes por camada", "Ajuste fino de modelo, anticintilação, efeito residual e correção de cor para cada camada ativa.", None))
+                .child(tabs.mt_4())
+                .child(self.effect_fields(layers[active], |f| !NR_PRIMARY.contains(&f.path), cx)))
+    }
+
+    pub(super) fn fg_page(&self, split: bool, cx: &Context<Self>) -> Div {
+        const PRIMARY: &[&str] = &[
+            "frameGenerationBackend",
+            "multiplier",
+            "fgMotion",
+            "vfgQuality",
+            "finalFpsOnly",
+            "nextBoostHud",
+            "nextBoostLowDelay",
+        ];
+        let backend = self.setting_value("frameGenerationBackend") as u32;
+        let controls = self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx)
+            .when(backend == 4, |d| d.child(
+                div().mt(px(12.)).p_3().border_l_2().border_color(rgb(ACCENT))
+                    .bg(rgb(0x101827)).text_size(px(12.5)).text_color(rgb(FOCUS))
+                    .child("6× a 8× são opções experimentais. A taxa atingida depende do hardware.")))
+            .when(backend < next_boost_fg::FIRST_EXTERNAL, |d| d.child(
+                self.advanced(42_060, "fg", "Ajustes adicionais de Frame Generation",
+                    || self.effect_fields("Frame Generation", |f| !PRIMARY.contains(&f.path), cx), cx)));
+        div().flex().flex_col().child(self.effect_health(true)).child(Self::flow_layout(
+            Self::flow_lead("Interpolação de quadros",
+                "Gera quadros intermediários entre os frames reais do PS5 para deixar o movimento mais fluido em monitores de alta taxa de atualização.",
+                Some(self.master("multiplier", cx))),
+            Self::dim_controls(controls, self.setting_value("multiplier") > 1.), split, false))
+    }
+
+    pub(super) fn search_results(&self, page: Page, cx: &Context<Self>) -> Div {
+        let query = self.quality_query.trim().to_lowercase();
+        let scope = if page == Page::Dlss {
+            ResetScope::Dlss
+        } else {
+            ResetScope::Filters
+        };
+        let matches = |f: &quality::Field| {
+            f.label.to_lowercase().contains(&query)
+                || f.path.to_lowercase().contains(&query)
+                || f.group.to_lowercase().contains(&query)
+                || Self::field_hint(f.path).to_lowercase().contains(&query)
+        };
+        let mut result = div().flex().flex_col().gap_3();
+        let mut found = std::collections::BTreeSet::new();
+        for f in &self.fields {
+            if scope.contains(f) && matches(f) && found.insert(f.group) {
+                result = result.child(
+                    div()
+                        .child(Self::heading(f.group))
+                        .child(self.effect_fields(f.group, matches, cx)),
+                );
+            }
+        }
+        if found.is_empty() {
+            result = result.child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .child("Nenhum ajuste encontrado."),
+            );
+        }
+        result
+    }
+
+    pub(super) fn heading(title: &'static str) -> Div {
+        div()
+            .text_xl()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title)
+    }
+
+    pub(super) fn card(title: &'static str, body: Div) -> Div {
+        div()
+            .min_w_0()
+            .flex_shrink_0()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .rounded_xl()
+            .shadow_md()
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
+            )
+            .child(body.p_3())
+    }
+
+    fn nav_item(
+        id: usize,
+        label: &'static str,
+        active: bool,
+        nested: bool,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let active_bg = if nested { 0x26272a } else { TEXT };
+        Self::action_target(id, action, cx)
+            .relative()
+            .focus(|d| d.shadow(chrome::focus_ring()))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(if nested { 14. } else { 16. }))
+            .min_h(px(if nested { NESTED_NAV_HEIGHT } else { 40. }))
+            .rounded_full()
+            .text_size(px(if nested { 13.5 } else { 14. }))
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(rgb(if active && !nested {
+                BACKGROUND
+            } else if active {
+                TEXT
+            } else {
+                MUTED
+            }))
+            .when(active, |d| d.bg(rgb(active_bg)))
+            .hover(move |d| d.bg(rgb(if active { active_bg } else { 0x1b1d21 })))
+            .child(div().flex_1().child(label))
+    }
+
+    pub(super) fn connection_status(&self) -> (&'static str, u32) {
+        match self.status {
+            1 if self.session_chrome == chrome::Session::Reopening => ("Reconectando…", FOCUS),
+            1 => ("Conectando…", FOCUS),
+            2 => ("Em reprodução", 0x30d158),
+            3 => ("Pausado", FOCUS),
+            5 => ("Desconectando…", MUTED),
+            6 => ("Falha na sessão", 0xff685f),
+            _ if self.profile.is_file() => ("Vinculado", 0x30d158),
+            _ => ("Não vinculado", SUBTLE),
+        }
+    }
+
+    pub(super) fn navigation(&mut self, page: Page, cx: &Context<Self>) -> Div {
+        let quality = matches!(page, Page::Quality | Page::Dlss | Page::FrameGen);
+        let marker = self.chrome.nav_marker(
+            [Page::Quality, Page::Dlss, Page::FrameGen]
+                .iter()
+                .position(|&item| item == page)
+                .map(|index| {
+                    (NESTED_NAV_HEIGHT - 5.) / 2.
+                        + index as f32 * (NESTED_NAV_HEIGHT + NESTED_NAV_GAP)
+                }),
+        );
+        let effect_count = [
+            "sr",
+            "videoDenoiseEnabled",
+            "antiAlias.enabled",
+            "videoHdr.enabled",
+            "beauty.enabled",
+            "protection.enabled",
+            "exclusion.enabled",
+        ]
+        .iter()
+        .filter(|key| self.setting_value(key) != 0.)
+        .count();
+        let mut nested = div()
+            .relative()
+            .ml(px(22.))
+            .pl(px(15.))
+            .my(px(5.))
+            .border_l_1()
+            .border_color(rgb(0x36373c))
+            .flex()
+            .flex_col()
+            .gap(px(NESTED_NAV_GAP))
+            .when_some(marker, |d, y| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(-3.))
+                        .top(y)
+                        .size(px(5.))
+                        .rounded_full()
+                        .bg(rgb(TEXT)),
+                )
+            });
+        for (i, (label, dest, badge)) in [
+            (
+                "Filtros e Upscale",
+                Page::Quality,
+                (effect_count > 0).then(|| effect_count.to_string()),
+            ),
+            (
+                "DLSS 5",
+                Page::Dlss,
+                (self.setting_value("nr") != 0.).then(|| "Ativo".to_owned()),
+            ),
+            (
+                "Frame Generation",
+                Page::FrameGen,
+                (self.setting_value("multiplier") > 1.)
+                    .then(|| format!("{}×", self.setting_value("multiplier"))),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            nested = nested.child(
+                Self::nav_item(
+                    40_010 + i,
+                    label,
+                    page == dest,
+                    true,
+                    Action::Page(dest),
+                    cx,
+                )
+                .when_some(badge, |d, badge| {
+                    d.child(
+                        div()
+                            .px(px(7.))
+                            .rounded_full()
+                            .bg(rgb(0x173124))
+                            .text_color(rgb(0x30d158))
+                            .text_size(px(11.))
+                            .child(badge),
+                    )
+                }),
+            );
+        }
+        let nav = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .mx_3()
+            .mt(px(10.))
+            .child(Self::nav_item(
+                40_000,
+                "Visão geral",
+                page == Page::Session,
+                false,
+                Action::Page(Page::Session),
+                cx,
+            ))
+            .child(Self::nav_item(
+                40_001,
+                "Qualidade de imagem",
+                quality,
+                false,
+                Action::Page(Page::Quality),
+                cx,
+            ))
+            .child(nested)
+            .child(Self::nav_item(
+                40_002,
+                "Configurações",
+                matches!(page, Page::Network | Page::About),
+                false,
+                Action::Page(Page::Network),
+                cx,
+            ));
+        let mut rail = div()
+            .w(px(SIDEBAR as f32))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x111216))
+            .border_r_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .mx_3()
+                    .px(px(14.))
+                    .pt(px(23.))
+                    .h(px(80.))
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .line_height(px(19.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("PSFlow"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(rgb(MUTED))
+                            .child("Remote Play · PS5"),
+                    ),
+            )
+            .child(nav);
+        if page == Page::Stream && matches!(self.status, 1..=3) {
+            if self.setting_value("frameGenerationBackend") as u32 >= next_boost_fg::FIRST_EXTERNAL
+            {
+                rail = rail
+                    .child(div().p_2().child(Self::button(
+                        801,
+                        if self.setting_value("multiplier") > 1. {
+                            "Desligar Next Boost"
+                        } else {
+                            "Ligar Next Boost"
+                        },
+                        Action::ToggleFg,
+                        cx,
+                    )))
+                    .child(div().px_2().child(self.effect_health(true)));
+            }
+            rail = rail.child(div().p_2().child(Self::button(
+                800,
+                "Desconectar",
+                Action::Stop,
+                cx,
+            )));
+        }
+        let (status, color) = self.connection_status();
+        rail.child(div().flex_1()).child(
+            div()
+                .mx_3()
+                .pt(px(14.))
+                .pb(px(14.))
+                .border_t_1()
+                .border_color(rgb(BORDER))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(9.))
+                        .items_center()
+                        .px(px(11.))
+                        .h(px(38.))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .bg(rgb(0x191a1e))
+                        .text_size(px(12.5))
+                        .text_color(rgb(MUTED))
+                        .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+                        .child(status),
+                )
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .px(px(6.))
+                        .flex()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child("PSFlow Desktop")
+                        .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                ),
+        )
+    }
+
+    pub(super) fn console_card(&self, cx: &Context<Self>) -> Div {
+        let paired = self.profile.is_file();
+        let (status, color) = self.connection_status();
+        let detail = if paired {
+            "Transmita do seu console com os ajustes de imagem do PSFlow."
+        } else {
+            "Vincule seu console na rede local para transmitir com reconstrução neural e geração de quadros."
+        };
+        let mut actions = div().flex().flex_wrap().items_center().gap_2().mt_4();
+        if matches!(self.status, 1..=3) {
+            actions = actions
+                .child(
+                    Self::button(0, "Voltar ao jogo", Action::Page(Page::Stream), cx)
+                        .rounded_full(),
+                )
+                .child(Self::button(1, "Desconectar", Action::Stop, cx).rounded_full());
+        } else if paired {
+            actions = actions
+                .child(
+                    Self::button(0, "Conectar", Action::Connect, cx)
+                        .rounded_full()
+                        .h(px(40.)),
+                )
+                .child(
+                    Self::button(2, "Acordar console", Action::Wake, cx)
+                        .rounded_full()
+                        .h(px(40.)),
+                );
+        } else {
+            actions = actions.child(
+                Self::button(0, "Vincular console", Action::Page(Page::Pair), cx)
+                    .rounded_full()
+                    .h(px(40.))
+                    .px(px(22.)),
+            );
+        }
+        let mut body = div()
+            .relative()
+            .max_w(px(500.))
+            .min_w_0()
+            .flex_1()
+            .py(px(30.))
+            .px(px(32.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(13.))
+                    .text_color(rgb(MUTED))
+                    .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+                    .child(status),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .text_size(px(30.))
+                    .line_height(px(34.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("PlayStation 5"),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .max_w(px(354.))
+                    .text_size(px(13.5))
+                    .line_height(px(20.))
+                    .text_color(rgb(MUTED))
+                    .child(detail),
+            )
+            .child(actions);
+        if !paired {
+            let mut links = div()
+                .mt(px(9.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.));
+            if let discovery::State::Found(consoles) = &self.discovery
+                && let Some(console) = consoles.first()
+            {
+                links = links.child(
+                    Self::button(8010, console.address.clone(), Action::SelectConsole(0), cx)
+                        .rounded_full()
+                        .min_h(px(28.))
+                        .font_family("Consolas"),
+                );
+            }
+            links = links.child(Self::quiet_button(
+                8011,
+                "+ Adicionar IP",
+                Action::PairStep(PairStep::Address),
+                cx,
+            ));
+            links = if matches!(self.discovery, discovery::State::Searching) {
+                links.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(rgb(SUBTLE))
+                        .child("Buscando na rede…"),
+                )
+            } else {
+                links.child(Self::quiet_button(8012, "Buscar na rede", Action::Scan, cx))
+            };
+            body = body.child(links);
+        }
+        div()
+            .relative()
+            .flex()
+            .min_h(px(276.))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(0x101216))
+            .when_some(self.hero.as_ref(), |card, hero| {
+                card.child(
+                    img(hero.clone())
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .w_full()
+                        .h(px(276.))
+                        .object_fit(ObjectFit::Cover),
+                )
+            })
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                90.,
+                linear_color_stop(rgba(0x101216f5), 0.36),
+                linear_color_stop(rgba(0x10121616), 1.),
+            )))
+            .child(body)
+    }
+
+    pub(super) fn streaming_card(&self, split: bool, cx: &Context<Self>) -> Div {
+        let mut bitrate =
+            Self::setting_row("Bitrate", "Limite de dados da transmissão na rede local.");
+        if matches!(self.status, 1..=3) {
+            bitrate = bitrate.child(format!("{} Mbps", self.bitrate));
+        } else {
+            let spec = chrome::MenuSpec::Bitrate;
+            let trigger = Self::button_base(6, Action::OpenMenu(spec), cx)
+                .child(format!("{} Mbps", self.bitrate))
+                .track_focus(&self.bitrate_focus)
+                .focus(|d| d.shadow(chrome::focus_ring()))
+                .min_w(px(126.))
+                .justify_between();
+            let selected = BITRATES
+                .iter()
+                .position(|value| *value == self.bitrate)
+                .unwrap_or(0);
+            bitrate = bitrate.child(self.select_menu(
+                trigger,
+                spec,
+                selected,
+                BITRATES.into_iter().map(|value| format!("{value} Mbps")),
+                false,
+                cx,
+            ));
+        }
+
+        let controls = div().flex().flex_col().child(bitrate.relative());
+        let controls = [
+            (
+                "DLSS 5",
+                "Melhora a nitidez e a reconstrução neural da imagem.",
+                "nr",
+                Page::Dlss,
+            ),
+            (
+                "Frame Generation",
+                "Gera quadros intermediários para suavizar o movimento.",
+                "multiplier",
+                Page::FrameGen,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        .fold(controls, |body, (i, (label, detail, key, dest))| {
+            body.child(
+                Self::setting_row(label, detail).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            Self::quiet_button(43_100 + i, "›", Action::Page(dest), cx)
+                                .w(px(30.))
+                                .text_center()
+                                .text_size(px(18.)),
+                        )
+                        .child(self.master(key, cx)),
+                ),
+            )
+        });
+
+        Self::flow_layout(
+            Self::flow_lead(
+                "Qualidade rápida",
+                "Ajuste o limite de banda e ligue ou desligue os recursos principais antes de conectar.",
+                None,
+            ),
+            controls.mt(px(-8.)),
+            split,
+            true,
+        )
+    }
+
+    fn discovery_list(&self, cx: &Context<Self>) -> Div {
+        let mut list = div().flex().flex_col().gap_2().flex_1();
+        match &self.discovery {
+            discovery::State::Searching => list = list.child("Buscando PS5 na rede local…"),
+            discovery::State::Found(consoles) => {
+                for (index, console) in consoles.iter().enumerate() {
+                    let state = if console.standby {
+                        "Em repouso"
+                    } else {
+                        "Ligado"
+                    };
+                    list = list.child(Self::button(
+                        20 + index,
+                        format!("{}  ·  {state}", console.address),
+                        Action::SelectConsole(index),
+                        cx,
+                    ));
+                }
+            }
+            discovery::State::Empty => {
+                list =
+                    list.child("Nenhum PlayStation 5 encontrado automaticamente nesta rede local.")
+            }
+            discovery::State::Failed(code) => {
+                list = list.child(format!("A busca na rede falhou ({code})."))
+            }
+        }
+        list.p_4()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(0x111216))
+            .text_size(px(14.))
+            .text_color(rgb(MUTED))
+    }
+
+    pub(super) fn discovery_controls(&self, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.discovery_list(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .when(
+                        self.page != Page::Pair || self.pair_step != PairStep::Address,
+                        |d| {
+                            d.child(Self::button(
+                                3,
+                                "Adicionar por IP",
+                                Action::PairStep(PairStep::Address),
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(
+                        !matches!(self.discovery, discovery::State::Searching),
+                        |d| d.child(Self::button(5, "Buscar novamente", Action::Scan, cx)),
+                    ),
+            )
+    }
+
+    pub(super) fn network_page(&self, split: bool, cx: &Context<Self>) -> Div {
+        let paired = self.profile.is_file();
+        let summary = if paired && self.can_unlink() {
+            "Perfil salvo pelo PSFlow neste computador."
+        } else if paired {
+            "Encerre a sessão ou o pareamento para desvincular."
+        } else {
+            "Nenhum perfil de PS5 salvo neste computador."
+        };
+        let console = Self::setting_row("Perfil local do PS5", summary).when(
+            paired && self.can_unlink(),
+            |row| {
+                row.child(
+                    Self::button(36_011, "Desvincular PS5", Action::AskUnlink, cx)
+                        .text_color(rgb(0xff827b)),
+                )
+            },
+        );
+        let reset = Self::setting_row(
+            "Redefinir todos os ajustes de vídeo",
+            "Restaura Filtros, DLSS 5, Frame Generation e o limite de banda. Presets e vínculo são mantidos.",
+        ).child(Self::button(36_012, "Redefinir tudo", Action::AskReset(ResetScope::All), cx));
+        let about =
+            Self::setting_row("Aplicativo", "Versão e informações do PSFlow Desktop.").child(
+                Self::quiet_button(36_000, "Sobre ›", Action::Page(Page::About), cx),
+            );
+        let consoles_lead = Self::flow_lead("Consoles na rede",
+            "Consoles PlayStation 5 encontrados automaticamente na sua rede local. Clique em um console para vincular.", None)
+            .when(!matches!(self.discovery, discovery::State::Searching), |d| d.child(
+                Self::button(36_002, "Buscar novamente", Action::Scan, cx).mt_4().w(px(134.)).min_h(px(32.))))
+            .when(matches!(self.discovery, discovery::State::Searching), |d| d.child(
+                div().mt_4().text_size(px(13.)).text_color(rgb(SUBTLE)).child("Buscando…")));
+        div().flex().flex_col()
+            .child(Self::flow_layout(Self::flow_lead("Console e preferências",
+                "Gerencie o perfil local do PS5, os ajustes de vídeo e as informações do aplicativo.", None),
+                div().flex().flex_col().child(console).child(reset).child(about), split, false))
+            .child(Self::flow_layout(consoles_lead,
+                div().flex().flex_col().items_start().child(self.discovery_list(cx).w_full())
+                    .child(div().mt_4().child(Self::button(
+                        36_003, "+ Adicionar por IP", Action::PairStep(PairStep::Address), cx)
+                            .min_h(px(32.)).bg(rgb(BACKGROUND)).border_color(rgb(BORDER)))),
+                split, true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::range_value;
+
+    #[test]
+    fn range_pointer_respects_field_steps_and_bounds() {
+        assert_eq!(range_value(0., 1., 0.05, -0.4), 0.);
+        assert!((range_value(0., 1., 0.05, 0.62) - 0.6).abs() < 1e-6);
+        assert_eq!(range_value(0., 1., 0.05, 1.3), 1.);
+    }
+}

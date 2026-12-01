@@ -1,0 +1,2158 @@
+#![windows_subsystem = "windows"]
+mod cadence;
+mod chrome;
+mod discovery;
+mod next_boost_fg;
+mod pairing;
+mod player;
+mod preferences;
+mod quality;
+mod setup;
+
+const BACKGROUND: u32 = 0x0c0d10;
+const PANEL: u32 = 0x16181e;
+const TEXT: u32 = 0xf5f5f7;
+const MUTED: u32 = 0x9a9fa9;
+const SUBTLE: u32 = 0x6c727f;
+const BUTTON: u32 = 0x23262f;
+const BUTTON_HOVER: u32 = 0x2c303c;
+const ACCENT: u32 = 0x0a84ff;
+const ACCENT_HOVER: u32 = 0x2b95ff;
+const BORDER: u32 = 0x22242b;
+const CONTROL_BORDER: u32 = 0x363944;
+const FOCUS: u32 = 0x72b7ff;
+const QUICK_WIDTH: i32 = 320;
+const EDGE: i32 = 12;
+const SIDEBAR: i32 = 260;
+const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
+const DEFAULT_BITRATE: u32 = 15;
+const DEFAULT_FG_TOGGLE_MULTIPLIER: f32 = 2.;
+const PIP_NEXT_BOOST: &str = "PiP indisponível enquanto o Next Boost está ativo ou iniciando.";
+const PIP_OLD_BRIDGE: &str = "PiP indisponível com esta versão do motor de vídeo.";
+const NEXT_BOOST_IN_PIP: &str = "Expanda o vídeo para ativar o Next Boost.";
+use gpui::{prelude::*, *};
+use player::{PipRect, PipTick, Presentation};
+use quality::ResetScope;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use setup::PairStep;
+use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::PathBuf, rc::Rc, time::Duration};
+unsafe extern "C" {
+    fn portal_login(media: *mut c_void, pin: *const std::ffi::c_char);
+    fn portal_new(parent: isize, log: *const u16) -> *mut c_void;
+    fn portal_free(media: *mut c_void);
+    fn portal_open(media: *mut c_void, file: *const u16, wake: bool, bitrate_kbps: u32) -> i32;
+    fn portal_preview(media: *mut c_void, file: *const u16) -> bool;
+    fn portal_capture_window(media: *mut c_void) -> isize;
+    fn portal_stop(media: *mut c_void);
+    fn portal_motion_pid(pid: u32);
+    fn portal_cancel_measure();
+    fn portal_attach_panel(media: *mut c_void, panel: isize);
+    fn portal_panel(media: *mut c_void, open: bool, width: i32, height: i32);
+    fn portal_event(event: *const std::ffi::c_char);
+    fn portal_pointer_x(media: *mut c_void) -> i32;
+    fn portal_tick(media: *mut c_void, width: i32, show: bool) -> i32;
+    fn portal_quality(media: *mut c_void, values: *const f32, count: usize) -> bool;
+}
+fn submit_quality(media: *mut c_void, values: &[f32]) -> bool {
+    let values = quality::native_values(values);
+    unsafe { portal_quality(media, values.as_ptr(), values.len()) }
+}
+
+fn session_event(message: &str) {
+    if let Ok(text) = std::ffi::CString::new(message) {
+        unsafe { portal_event(text.as_ptr()) };
+    }
+}
+struct Media(*mut c_void);
+impl Drop for Media {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { portal_free(self.0) }
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Login,
+    Stream,
+    Network,
+    About,
+    Session,
+    Pair,
+    Quality,
+    Dlss,
+    FrameGen,
+}
+#[derive(Clone, Copy)]
+enum Action {
+    CaptureCadence,
+    OpenReport,
+    CloseQuick,
+    PinQuick,
+    TogglePip,
+    Fullscreen,
+    Login,
+    Scan,
+    SelectConsole(usize),
+    Page(Page),
+    AccountHelp,
+    ToggleFg,
+    OpenMenu(chrome::MenuSpec),
+    ChooseSetting(usize, f32),
+    PairStep(PairStep),
+    ContinuePair,
+    TogglePairHelp,
+    ToggleEffectGroup(&'static str),
+    ShowFilterTab(usize),
+    ShowNrLayer(usize),
+    Pair,
+    Connect,
+    Stop,
+    Wake,
+    Change(usize, f32),
+    Bitrate(u32),
+    AskReset(ResetScope),
+    AskUnlink,
+    Confirm,
+    Cancel,
+}
+
+#[derive(Clone, Copy)]
+enum Confirmation {
+    Reset(ResetScope),
+    Unlink(preferences::SavedProfile),
+}
+
+struct Portal {
+    hero: Option<std::sync::Arc<Image>>,
+    next_boost_fg: next_boost_fg::NextBoostFg,
+    media: Rc<Media>,
+    local_preview: bool,
+    presentation: Presentation,
+    pip_tick: Option<PipTick>,
+    pip_rect: Option<PipRect>,
+    profile: PathBuf,
+    quality_file: PathBuf,
+    bitrate_file: PathBuf,
+    bitrate: u32,
+    main_window: WindowHandle<Portal>,
+    fullscreen: bool,
+    feedback: Option<(usize, std::time::Instant)>,
+    feedback_text: String,
+    capturing: bool,
+    report: Option<PathBuf>,
+    capture_message: String,
+    quick_open: bool,
+    quick_reveal: Option<std::time::Instant>,
+    quick_hwnd: isize,
+    quick_focus: FocusHandle,
+    quick_focus_pending: bool,
+    quick_scroll: ScrollHandle,
+    pinned: bool,
+    leave_at: Option<std::time::Instant>,
+    previous_x: i32,
+    previous_multiplier: f32,
+    menu: Option<chrome::Menu>,
+    menu_focus: FocusHandle,
+    chrome: chrome::Motion,
+    chrome_page: Option<Page>,
+    session_chrome: chrome::Session,
+    expanded_effects: std::collections::BTreeSet<&'static str>,
+    filter_tab: usize,
+    nr_layer: usize,
+    quality_query: String,
+    pair_step: PairStep,
+    pair_help_open: bool,
+    fields: Vec<quality::Field>,
+    values: Vec<f32>,
+    page: Page,
+    inputs: [String; 3],
+    busy: bool,
+    status: i32,
+    effect_status: i32,
+    notice: String,
+    confirmation: Option<Confirmation>,
+    focus: FocusHandle,
+    dialog_focus: FocusHandle,
+    cancel_focus: FocusHandle,
+    input_focus: [FocusHandle; 3],
+    bitrate_focus: FocusHandle,
+    search_focus: FocusHandle,
+    discovery: discovery::State,
+}
+impl Page {
+    fn is_dialog(self) -> bool {
+        matches!(self, Self::Pair | Self::Login)
+    }
+}
+
+impl Portal {
+    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+        let handle = HasWindowHandle::window_handle(window).unwrap();
+        let RawWindowHandle::Win32(hwnd) = handle.as_raw() else {
+            unreachable!()
+        };
+        let preview = std::env::args_os().skip(1).collect::<Vec<_>>();
+        let preview = match preview.as_slice() {
+            [flag, path] if flag == "--test-video" => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(
+            if preview.is_some() {
+                "VeloraNR-test-video"
+            } else {
+                "PortalPS5"
+            },
+        );
+        let mut notice = std::fs::create_dir_all(&root)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        let profile = root.join("console.dat");
+        let quality_file = root.join("quality.json");
+        let bitrate_file = root.join("bitrate.txt");
+        let bitrate = std::fs::read_to_string(&bitrate_file)
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .filter(|value| BITRATES.contains(value))
+            .unwrap_or(DEFAULT_BITRATE);
+        let fields = quality::schema();
+        let mut values: Vec<_> = fields.iter().map(|f| f.initial).collect();
+        let media = Media(unsafe {
+            portal_new(
+                hwnd.hwnd.get(),
+                root.join("stream.log")
+                    .as_os_str()
+                    .encode_wide()
+                    .chain(Some(0))
+                    .collect::<Vec<_>>()
+                    .as_ptr(),
+            )
+        });
+        if media.0.is_null() {
+            notice = "Superfície de vídeo indisponível.".into()
+        } else {
+            if let Ok(saved) = preferences::read_quality(&quality_file) {
+                for (value, field) in values.iter_mut().zip(&fields) {
+                    if let Some(v) = saved.get(field.path).and_then(|entry| entry.as_f64()) {
+                        *value = v as f32;
+                    }
+                }
+            }
+            quality::normalize(&fields, &mut values);
+            if !submit_quality(media.0, &values) {
+                values = fields.iter().map(|f| f.initial).collect();
+                if !submit_quality(media.0, &values) {
+                    notice = "Configuração inicial recusada.".into();
+                }
+            }
+        }
+        if let Some(path) = &preview {
+            let file: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            if media.0.is_null()
+                || !path.is_file()
+                || !unsafe { portal_preview(media.0, file.as_ptr()) }
+            {
+                notice = "Não foi possível abrir o vídeo de teste.".into();
+            }
+        }
+        let backend_index = fields
+            .iter()
+            .position(|f| f.path == "frameGenerationBackend")
+            .unwrap();
+        let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(12))
+                    .await;
+                let Some(panel) = this
+                    .update(cx, |p, cx| {
+                        if !p.media.0.is_null() {
+                            let playing = p.presentation == Presentation::Player
+                                && p.presentation.shows_video(p.status);
+                            if playing {
+                                let x = unsafe { portal_pointer_x(p.media.0) };
+                                let pip_notice =
+                                    matches!(p.notice.as_str(), PIP_NEXT_BOOST | PIP_OLD_BRIDGE);
+                                let open = if p.pinned
+                                    || p.menu
+                                        .as_ref()
+                                        .is_some_and(|menu| menu.window != p.main_window.into())
+                                    || p.quick_focus_pending
+                                    || player::panel_is_active(p.quick_hwnd)
+                                {
+                                    p.leave_at = None;
+                                    true
+                                } else if p.quick_open && !(0..QUICK_WIDTH + 10).contains(&x) {
+                                    p.leave_at
+                                        .get_or_insert_with(std::time::Instant::now)
+                                        .elapsed()
+                                        < Duration::from_millis(if pip_notice { 5000 } else { 650 })
+                                } else {
+                                    p.leave_at = None;
+                                    p.quick_open
+                                        || ((0..EDGE).contains(&x)
+                                            && !(0..EDGE).contains(&p.previous_x))
+                                };
+                                p.previous_x = x;
+                                if open != p.quick_open {
+                                    p.quick_open = open;
+                                    p.quick_reveal = open.then(std::time::Instant::now);
+                                    if !open && pip_notice {
+                                        p.notice.clear();
+                                    }
+                                    cx.notify();
+                                }
+                            } else {
+                                p.quick_open = false;
+                                p.quick_reveal = None;
+                                if p.menu
+                                    .as_ref()
+                                    .is_some_and(|menu| menu.window != p.main_window.into())
+                                {
+                                    p.menu = None;
+                                    cx.notify();
+                                }
+                                p.quick_focus_pending = false;
+                                p.pinned = false;
+                                p.leave_at = None;
+                                p.previous_x = -1;
+                            }
+                            let panel = (
+                                Rc::clone(&p.media),
+                                playing
+                                    && (p.quick_open
+                                        || !p.feedback_text.is_empty()
+                                        || p.next_boost_fg.final_fps.is_some()),
+                                if !p.quick_open && p.feedback_text.is_empty() {
+                                    100
+                                } else {
+                                    QUICK_WIDTH
+                                },
+                                if !p.quick_open { 48 } else { 0 },
+                                p.quick_focus_pending.then_some(p.quick_hwnd),
+                            );
+                            let sidebar = if playing && p.pinned {
+                                QUICK_WIDTH
+                            } else if playing {
+                                0
+                            } else {
+                                SIDEBAR
+                            };
+                            let show = p.presentation.shows_video(p.status);
+                            let state = unsafe {
+                                if let (Presentation::Pip, Some(tick)) =
+                                    (p.presentation, p.pip_tick)
+                                {
+                                    if let Some(rect) = p.pip_rect {
+                                        tick(
+                                            p.media.0,
+                                            rect.x,
+                                            rect.y,
+                                            rect.width,
+                                            rect.height,
+                                            show && !p.modal_open(),
+                                        )
+                                    } else {
+                                        tick(p.media.0, 0, 0, 0, 0, false)
+                                    }
+                                } else {
+                                    portal_tick(p.media.0, sidebar, playing)
+                                }
+                            };
+                            let native_fg_active = state & (1 << 22) != 0;
+                            let effects = state >> 8;
+                            let state = state & 0xff;
+                            let backend = p.values[backend_index] as u32;
+                            let wanted = if p.presentation.opens_capture(state)
+                                && p.status == 2
+                                && effects & 15 <= 1
+                                && !native_fg_active
+                            {
+                                next_boost_fg::requested_multiplier(
+                                    backend,
+                                    p.values[multiplier_index],
+                                )
+                            } else {
+                                0
+                            };
+                            let hwnd = if wanted != 0 {
+                                unsafe { portal_capture_window(p.media.0) }
+                            } else {
+                                0
+                            };
+                            let options = p.next_boost_options();
+                            if p.next_boost_fg.tick(
+                                &root,
+                                hwnd,
+                                if hwnd == 0 { 0 } else { wanted },
+                                backend,
+                                options,
+                            ) {
+                                cx.notify();
+                            }
+                            if effects != p.effect_status {
+                                p.effect_status = effects;
+                                cx.notify();
+                            }
+                            if let Some((i, started)) = p.feedback {
+                                let message = p.applied_feedback(i, started.elapsed());
+                                if p.feedback_text != message {
+                                    session_event(&format!(
+                                        "effect={} status={message}",
+                                        p.fields[i].path
+                                    ));
+                                    p.feedback_text = message;
+                                    cx.notify();
+                                }
+                                if !playing || started.elapsed() >= Duration::from_secs(8) {
+                                    cx.notify();
+                                    p.feedback = None;
+                                    p.feedback_text.clear();
+                                }
+                            }
+                            if state != p.status {
+                                p.status = state;
+                                if state == 7 {
+                                    p.confirmation = None;
+                                    p.page = Page::Login;
+                                    p.inputs[2].clear();
+                                } else if p.page == Page::Login {
+                                    p.page = Page::Stream;
+                                    p.presentation = Presentation::Player;
+                                } else if p.presentation == Presentation::Pip
+                                    && !matches!(state, 1..=3)
+                                {
+                                    p.presentation = Presentation::Hidden;
+                                }
+                                cx.notify();
+                            }
+                            Some(panel)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok()
+                else {
+                    break;
+                };
+                if let Some((media, show, width, height, focus)) = panel {
+                    unsafe { portal_panel(media.0, show, width, height) };
+                    if let Some(panel) = focus
+                        && player::finish_panel_focus_request(panel, hwnd.hwnd.get())
+                    {
+                        let _ = this.update(cx, |p, _| p.quick_focus_pending = false);
+                    }
+                }
+            }
+        })
+        .detach();
+        let mut portal = Self {
+            hero: std::env::current_exe()
+                .ok()
+                .and_then(|path| {
+                    std::fs::read(path.with_file_name("assets").join("ps5-studio.jpg")).ok()
+                })
+                .map(|bytes| std::sync::Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))),
+            next_boost_fg: Default::default(),
+            media: Rc::new(media),
+            local_preview: preview.is_some(),
+            presentation: if preview.is_some() {
+                Presentation::Player
+            } else {
+                Presentation::Hidden
+            },
+            pip_tick: player::pip_tick(),
+            pip_rect: None,
+            profile,
+            quality_file,
+            bitrate_file,
+            bitrate,
+            main_window: window.window_handle().downcast().unwrap(),
+            fullscreen: false,
+            feedback: None,
+            feedback_text: String::new(),
+            capturing: false,
+            report: None,
+            capture_message: String::new(),
+            quick_open: false,
+            quick_reveal: None,
+            quick_hwnd: 0,
+            quick_focus: cx.focus_handle(),
+            quick_focus_pending: false,
+            quick_scroll: ScrollHandle::new(),
+            pinned: false,
+            leave_at: None,
+            previous_x: -1,
+            previous_multiplier: DEFAULT_FG_TOGGLE_MULTIPLIER,
+            menu: None,
+            menu_focus: cx.focus_handle().tab_stop(false),
+            chrome: chrome::Motion::default(),
+            chrome_page: None,
+            session_chrome: chrome::Session::Idle,
+            expanded_effects: Default::default(),
+            filter_tab: 0,
+            nr_layer: 0,
+            quality_query: String::new(),
+            pair_step: PairStep::Search,
+            pair_help_open: false,
+            fields,
+            values,
+            page: if preview.is_some() {
+                Page::Stream
+            } else {
+                Page::Session
+            },
+            inputs: Default::default(),
+            busy: false,
+            status: 0,
+            effect_status: 0,
+            notice,
+            confirmation: None,
+            focus: cx.focus_handle().tab_stop(false),
+            dialog_focus: cx.focus_handle().tab_stop(false),
+            cancel_focus: cx.focus_handle().tab_stop(true),
+            input_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            bitrate_focus: cx.focus_handle().tab_stop(true),
+            search_focus: cx.focus_handle().tab_stop(true),
+            discovery: discovery::State::Searching,
+        };
+        if preview.is_none() {
+            portal.scan(cx);
+        }
+        portal
+    }
+    fn scan(&mut self, cx: &mut Context<Self>) {
+        self.discovery = discovery::State::Searching;
+        let task = cx.background_executor().spawn(async { discovery::scan() });
+        cx.spawn(async move |this, cx| {
+            let results = task.await;
+            let _ = this.update(cx, |portal, cx| {
+                portal.discovery = results;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
+        if let Action::OpenMenu(spec) = action {
+            if !self.modal_open() && !self.busy {
+                self.toggle_menu(spec, w, cx);
+            }
+            return;
+        }
+        self.close_menu(
+            w,
+            matches!(action, Action::Bitrate(_) | Action::ChooseSetting(..)),
+        );
+        if Window::window_handle(w) != self.main_window.into() {
+            let main = self.main_window;
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |p, w, cx| p.act(action, w, cx));
+            });
+            return;
+        }
+        if self.page == Page::Pair && self.busy {
+            return;
+        }
+        if self.confirmation.is_some() && !matches!(action, Action::Confirm | Action::Cancel) {
+            return;
+        }
+        self.notice.clear();
+        let file: Vec<u16> = self
+            .profile
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let action = if let Action::ChooseSetting(i, value) = action {
+            Action::Change(i, (value - self.values[i]) / self.fields[i].step)
+        } else if matches!(action, Action::ToggleFg) {
+            let i = self
+                .fields
+                .iter()
+                .position(|f| f.path == "multiplier")
+                .unwrap();
+            Action::Change(
+                i,
+                if self.values[i] > 1. {
+                    self.previous_multiplier = self.values[i];
+                    1. - self.values[i]
+                } else {
+                    self.previous_multiplier - 1.
+                },
+            )
+        } else {
+            action
+        };
+        match action {
+            Action::ToggleFg | Action::ChooseSetting(..) => unreachable!(),
+            Action::CaptureCadence => {
+                if self.capturing {
+                    return;
+                }
+                let root = self.quality_file.parent().unwrap().to_owned();
+                let sidecar = self.next_boost_fg.pid();
+                self.capturing = true;
+                self.capture_message.clear();
+                session_event(&format!(
+                    "capture=start rendererPid={} sidecarPid={sidecar:?}",
+                    std::process::id()
+                ));
+                let work = cx
+                    .background_executor()
+                    .spawn(async move { cadence::capture(&root, sidecar) });
+                cx.spawn(async move |this, cx| {
+                    let result = work.await;
+                    let _ = this.update(cx, |p, cx| {
+                        p.capturing = false;
+                        match result {
+                            Ok((path, lost)) => {
+                                session_event(&format!("capture=saved path={}", path.display()));
+                                p.report = Some(path);
+                                p.capture_message = if lost == 0 {
+                                    "Medição concluída".into()
+                                } else {
+                                    format!("Captura parcial · {lost} eventos perdidos")
+                                };
+                            }
+                            Err(e) => {
+                                session_event(&format!("capture=failed error={e}"));
+                                p.capture_message = e;
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Action::OpenReport => {
+                if let Some(dir) = &self.report {
+                    cx.open_with_system(dir);
+                }
+            }
+            Action::PinQuick => {
+                self.pinned = !self.pinned;
+                self.leave_at = None;
+            }
+            Action::CloseQuick => {
+                self.pinned = false;
+                self.quick_open = false;
+                self.quick_reveal = None;
+                self.quick_focus_pending = false;
+                if let Ok(handle) = HasWindowHandle::window_handle(&*w)
+                    && let RawWindowHandle::Win32(main) = handle.as_raw()
+                {
+                    player::return_panel_focus(self.quick_hwnd, main.hwnd.get());
+                }
+                self.focus.focus(w);
+            }
+            Action::TogglePip => {
+                if self.presentation == Presentation::Pip {
+                    self.act(Action::Page(Page::Stream), w, cx);
+                    return;
+                }
+                if self.pip_tick.is_none() {
+                    session_event("presentation=pip-unavailable reason=missing-export");
+                    self.notice = PIP_OLD_BRIDGE.into();
+                    self.leave_at = None;
+                    self.quick_open = true;
+                    self.quick_reveal = None;
+                } else if self.next_boost_blocks_pip() {
+                    session_event("presentation=pip-unavailable reason=next-boost");
+                    self.notice = PIP_NEXT_BOOST.into();
+                    self.leave_at = None;
+                    self.quick_open = true;
+                    self.quick_reveal = None;
+                } else {
+                    let size = w.viewport_size();
+                    let rect = PipRect::for_client(
+                        f32::from(size.width) as i32,
+                        f32::from(size.height) as i32,
+                    );
+                    let next = self.presentation.enter_pip(rect.is_some(), self.status);
+                    if next == Presentation::Pip {
+                        if w.is_fullscreen() {
+                            w.toggle_fullscreen();
+                        }
+                        self.presentation = next;
+                        self.pip_rect = rect;
+                        self.page = Page::Session;
+                        self.notice.clear();
+                        self.pinned = false;
+                        self.quick_open = false;
+                        self.focus.focus(w);
+                        session_event("presentation=pip");
+                    } else {
+                        self.notice = "PiP requer vídeo em reprodução e espaço no painel.".into();
+                    }
+                }
+            }
+            Action::Fullscreen => {
+                if self.presentation == Presentation::Pip {
+                    self.presentation = Presentation::Player;
+                    self.page = Page::Stream;
+                    self.pip_rect = None;
+                    session_event("presentation=player");
+                }
+                w.toggle_fullscreen();
+                self.quick_open = self.pinned;
+                self.quick_reveal = None;
+                self.focus.focus(w);
+            }
+            Action::OpenMenu(_) => unreachable!(),
+            Action::PairStep(step) => {
+                if self.page != Page::Pair {
+                    self.inputs[0].clear();
+                    self.inputs[2].clear();
+                }
+                self.page = Page::Pair;
+                self.pair_step = step;
+                self.pair_help_open = false;
+                self.focus_dialog(w);
+            }
+            Action::ContinuePair => {
+                if setup::valid_address(&self.inputs[0]) {
+                    self.act(Action::PairStep(PairStep::Credentials), w, cx);
+                    return;
+                }
+                self.notice = "Informe o IP ou o nome do PS5 na rede.".into();
+            }
+            Action::TogglePairHelp => self.pair_help_open = !self.pair_help_open,
+            Action::ToggleEffectGroup(group) => {
+                if !self.expanded_effects.remove(group) {
+                    self.expanded_effects.insert(group);
+                }
+            }
+            Action::ShowFilterTab(tab) => self.filter_tab = tab,
+            Action::ShowNrLayer(layer) => self.nr_layer = layer,
+            Action::AccountHelp => cx.open_url("https://pyrosoft.pro/psnid/"),
+            Action::Scan => {
+                if !matches!(self.discovery, discovery::State::Searching) {
+                    self.scan(cx);
+                }
+            }
+            Action::SelectConsole(index) => {
+                if !self.busy
+                    && let discovery::State::Found(consoles) = &self.discovery
+                    && let Some(console) = consoles.get(index)
+                {
+                    self.inputs[0].clone_from(&console.address);
+                    self.inputs[2].clear();
+                    self.page = Page::Pair;
+                    self.pair_step = PairStep::Credentials;
+                    self.pair_help_open = false;
+                    self.focus_dialog(w);
+                }
+            }
+            Action::Page(page) => {
+                let was_dialog = self.page.is_dialog();
+                if self.page == Page::Stream && page != Page::Stream && w.is_fullscreen() {
+                    w.toggle_fullscreen();
+                }
+                if page == Page::Pair {
+                    self.inputs[0].clear();
+                    self.inputs[2].clear();
+                    self.pair_step = PairStep::Search;
+                    self.pair_help_open = false;
+                }
+                if page != self.page {
+                    self.quality_query.clear();
+                }
+                if page == Page::Stream {
+                    if self.presentation == Presentation::Pip {
+                        session_event("presentation=player");
+                    }
+                    self.presentation = Presentation::Player;
+                    self.pip_rect = None;
+                } else if self.presentation == Presentation::Player && self.page == Page::Stream {
+                    self.presentation = Presentation::Hidden;
+                }
+                if page == Page::Session && self.page.is_dialog() {
+                    self.inputs[2].clear();
+                    if self.page == Page::Login && !self.media.0.is_null() {
+                        unsafe { portal_stop(self.media.0) };
+                    }
+                }
+                self.page = page;
+                if page == Page::Pair {
+                    self.focus_dialog(w);
+                } else if page == Page::Session && was_dialog {
+                    self.focus.focus(w);
+                }
+            }
+            Action::Pair
+                if !self.busy
+                    && self.page == Page::Pair
+                    && self.pair_step == PairStep::Credentials =>
+            {
+                let [host, id, pin] = self.inputs.clone();
+                if !setup::valid_address(&host)
+                    || id.trim().is_empty()
+                    || pin.len() != 8
+                    || !pin.bytes().all(|b| b.is_ascii_digit())
+                {
+                    self.notice = "Informe o IP, o Account ID e os oito dígitos do código.".into()
+                } else {
+                    self.inputs[2].clear();
+                    self.busy = true;
+                    self.notice = "Pareando…".into();
+                    let task = cx
+                        .background_executor()
+                        .spawn(async move { pairing::register(&file, &host, &id, &pin) });
+                    cx.spawn(async move |this, cx| {
+                        let rc = task.await;
+                        let _ = this.update(cx, |p, cx| {
+                            p.busy = false;
+                            if rc == 0 {
+                                p.pair_step = PairStep::Complete;
+                                p.notice.clear();
+                                let main = p.main_window;
+                                cx.defer(move |cx| {
+                                    let _ = main.update(cx, |p, w, _| {
+                                        if p.page == Page::Pair && p.pair_step == PairStep::Complete {
+                                            p.focus_dialog(w);
+                                        }
+                                    });
+                                });
+                            } else {
+                                p.notice = format!(
+                                    "Falha no pareamento ({rc}). Confira o IP, o Account ID e o código."
+                                );
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
+            Action::Pair => {}
+            Action::Login => {
+                let pin = std::mem::take(&mut self.inputs[2]);
+                if !pin.is_empty() && pin.bytes().all(|b| b.is_ascii_digit()) {
+                    let digits = std::ffi::CString::new(pin).unwrap();
+                    unsafe { portal_login(self.media.0, digits.as_ptr()) }
+                } else {
+                    self.notice = "Informe o PIN de login.".into();
+                }
+            }
+            Action::AskReset(scope) => {
+                self.confirmation = Some(Confirmation::Reset(scope));
+                self.focus_dialog(w);
+            }
+            Action::AskUnlink => {
+                if self.can_unlink() {
+                    match preferences::SavedProfile::inspect(&self.profile) {
+                        Ok(profile) => {
+                            self.confirmation = Some(Confirmation::Unlink(profile));
+                            self.focus_dialog(w);
+                        }
+                        Err(err) => {
+                            self.notice =
+                                format!("Não foi possível identificar o perfil local: {err}")
+                        }
+                    }
+                } else {
+                    self.notice = "Encerre a sessão ou o pareamento antes de desvincular.".into();
+                }
+            }
+            Action::Cancel => {
+                self.confirmation = None;
+                self.focus.focus(w);
+            }
+            Action::Confirm => {
+                match self.confirmation.take() {
+                    Some(Confirmation::Reset(scope)) => self.restore_video(scope),
+                    Some(Confirmation::Unlink(profile)) if self.can_unlink() => {
+                        match profile.unlink(&self.profile) {
+                            Ok(()) => self.notice = "Perfil local do PS5 desvinculado.".into(),
+                            Err(err) => {
+                                self.notice =
+                                    format!("Não foi possível desvincular o perfil local: {err}")
+                            }
+                        }
+                    }
+                    Some(Confirmation::Unlink(_)) => {
+                        self.notice =
+                            "Encerre a sessão ou o pareamento antes de desvincular.".into();
+                    }
+                    None => {}
+                }
+                self.focus.focus(w);
+            }
+            _ if self.media.0.is_null() => self.notice = "Motor de vídeo indisponível".into(),
+            Action::Connect | Action::Wake => {
+                let wake = matches!(action, Action::Wake);
+                if !self.profile.is_file() {
+                    self.act(Action::Page(Page::Pair), w, cx);
+                    return;
+                } else if unsafe {
+                    portal_open(self.media.0, file.as_ptr(), wake, self.bitrate * 1000)
+                } != 0
+                {
+                    self.notice = "Falha ao acessar o PS5.".into()
+                } else if wake {
+                    self.notice = "Comando enviado.".into()
+                } else {
+                    self.page = Page::Stream;
+                    self.presentation = Presentation::Player;
+                    self.status = 1;
+                }
+            }
+            Action::Stop => {
+                if w.is_fullscreen() {
+                    w.toggle_fullscreen();
+                }
+                unsafe { portal_stop(self.media.0) }
+                self.presentation = Presentation::Hidden;
+                self.pip_rect = None;
+            }
+            Action::Bitrate(requested) => {
+                self.bitrate_focus.focus(w);
+                match std::fs::write(&self.bitrate_file, requested.to_string()) {
+                    Ok(()) => self.bitrate = requested,
+                    Err(err) => self.notice = format!("Falha ao salvar o bitrate: {err}"),
+                }
+            }
+            Action::Change(i, d) => {
+                let f = &self.fields[i];
+                let old = self.values.clone();
+                self.values[i] =
+                    ((old[i] + d * f.step).clamp(f.min, f.max) * 10000.).round() / 10000.;
+                quality::normalize(&self.fields, &mut self.values);
+                session_event(&format!(
+                    "request={} previous={} requested={}",
+                    f.path, old[i], self.values[i]
+                ));
+                self.feedback = None;
+                self.feedback_text.clear();
+                let backend = self.setting_value("frameGenerationBackend") as u32;
+                if backend < next_boost_fg::FIRST_EXTERNAL
+                    && self.setting_value("multiplier") > 1.
+                    && self.next_boost_fg.pid().is_some()
+                {
+                    self.values = old;
+                    self.notice =
+                        "Desligue a captura Next Boost antes de ativar um gerador interno.".into();
+                    cx.notify();
+                    return;
+                }
+                if backend >= next_boost_fg::FIRST_EXTERNAL
+                    && next_boost_fg::runtime(backend).is_err()
+                    && (f.path == "frameGenerationBackend"
+                        || (f.path == "multiplier" && self.values[i] > 1.))
+                {
+                    self.values = old;
+                    self.notice =
+                        "Instale o pacote Next Boost correspondente ao gerador para usar esse método.".into();
+                    cx.notify();
+                    return;
+                }
+                if self.presentation == Presentation::Pip
+                    && matches!(
+                        f.path,
+                        "frameGenerationBackend" | "multiplier" | "finalFpsOnly"
+                    )
+                    && next_boost_fg::requested_multiplier(
+                        backend,
+                        self.setting_value("multiplier"),
+                    ) > 0
+                {
+                    session_event("next-boost request-rejected reason=pip");
+                    self.values = old;
+                    self.notice = NEXT_BOOST_IN_PIP.into();
+                    cx.notify();
+                    return;
+                }
+                let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
+                if !capture_option && !submit_quality(self.media.0, &self.values) {
+                    session_event(&format!(
+                        "effect={} result=rejected retained={}",
+                        f.path, old[i]
+                    ));
+                    self.values = old;
+                    self.notice = "Combinação de parâmetros inválida.".into();
+                } else {
+                    if !capture_option && matches!(self.status, 2..=3) {
+                        self.feedback = Some((i, std::time::Instant::now()));
+                        self.feedback_text = "Aplicando…".into();
+                    }
+                    if let Err(e) = preferences::quality_json(
+                        &self.quality_file,
+                        self.fields
+                            .iter()
+                            .map(|f| f.path)
+                            .zip(self.values.iter().copied()),
+                    )
+                    .and_then(|bytes| preferences::write_quality(&self.quality_file, &bytes))
+                    {
+                        self.notice = format!("Não foi possível salvar os ajustes: {e}");
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn restore_video(&mut self, scope: ResetScope) {
+        if self.media.0.is_null() {
+            self.notice = "Motor de vídeo indisponível. Nenhum ajuste foi restaurado.".into();
+            return;
+        }
+        let next = scope.defaults(&self.fields, &self.values);
+        let data = preferences::quality_json(
+            &self.quality_file,
+            self.fields
+                .iter()
+                .zip(&next)
+                .filter_map(|(f, &v)| scope.contains(f).then_some((f.path, v))),
+        );
+        let bandwidth =
+            (scope == ResetScope::All).then_some((self.bitrate_file.as_path(), DEFAULT_BITRATE));
+        let result = data
+            .map_err(preferences::ResetError::from)
+            .and_then(|document| {
+                preferences::reset_video(
+                    (&self.quality_file, &document),
+                    bandwidth,
+                    &self.values,
+                    &next,
+                    |values| submit_quality(self.media.0, values),
+                )
+            });
+        self.notice = match result {
+            Ok(()) => {
+                self.values = next;
+                self.feedback = None;
+                self.feedback_text.clear();
+                if matches!(scope, ResetScope::FrameGen | ResetScope::All) {
+                    self.previous_multiplier = DEFAULT_FG_TOGGLE_MULTIPLIER;
+                }
+                if scope == ResetScope::All {
+                    self.bitrate = DEFAULT_BITRATE;
+                    format!(
+                        "Padrões de vídeo salvos. O limite de {DEFAULT_BITRATE} Mbps vale na próxima conexão."
+                    )
+                } else {
+                    "Padrões desta página solicitados ao motor e salvos.".into()
+                }
+            }
+            Err(preferences::ResetError::Refused) => {
+                "O motor recusou os padrões. Nenhum ajuste foi alterado.".into()
+            }
+            Err(preferences::ResetError::Save(err)) => {
+                format!("Não foi possível preparar os ajustes: {err}")
+            }
+            Err(preferences::ResetError::Rollback {
+                engine_restored: true,
+                bitrate_restored: true,
+                cause,
+            }) => {
+                format!(
+                    "Não foi possível salvar os padrões. Os ajustes anteriores foram mantidos: {cause}"
+                )
+            }
+            Err(preferences::ResetError::Rollback {
+                engine_restored,
+                bitrate_restored,
+                cause,
+            }) => {
+                if !engine_restored {
+                    self.values = next;
+                }
+                if !bitrate_restored {
+                    self.bitrate = DEFAULT_BITRATE;
+                }
+                format!(
+                    "A redefinição falhou e nem todo o estado anterior pôde ser restaurado. Confira os ajustes antes de continuar: {cause}"
+                )
+            }
+        };
+    }
+
+    fn can_unlink(&self) -> bool {
+        preferences::can_unlink(self.busy, self.status)
+    }
+
+    fn modal_open(&self) -> bool {
+        self.confirmation.is_some() || self.page.is_dialog()
+    }
+
+    fn next_boost_blocks_pip(&self) -> bool {
+        let backend = self.setting_value("frameGenerationBackend") as u32;
+        let wanted = if self.presentation.opens_capture(self.status) {
+            next_boost_fg::requested_multiplier(backend, self.setting_value("multiplier"))
+        } else {
+            0
+        };
+        self.next_boost_fg.blocks_pip(
+            wanted,
+            backend,
+            self.next_boost_options(),
+            wanted > 0 && next_boost_fg::runtime(backend).is_ok(),
+        )
+    }
+    fn next_boost_options(&self) -> next_boost_fg::Options {
+        next_boost_fg::Options {
+            final_only: self.setting_value("finalFpsOnly") > 0.,
+            hud: self.setting_value("nextBoostHud") > 0.,
+            low_delay: self.setting_value("nextBoostLowDelay") > 0.,
+        }
+    }
+    fn dialog_fields(&self) -> &'static [usize] {
+        if self.page == Page::Login {
+            &[2]
+        } else {
+            self.pair_step.fields()
+        }
+    }
+
+    fn focus_dialog(&self, window: &mut Window) {
+        if self.confirmation.is_some() {
+            self.cancel_focus.focus(window);
+            return;
+        }
+        let focus = self
+            .dialog_fields()
+            .first()
+            .map_or(&self.dialog_focus, |&i| &self.input_focus[i]);
+        focus.focus(window);
+    }
+
+    fn menu_in(&self, window: &Window) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|m| m.window == Window::window_handle(window))
+    }
+
+    fn toggle_menu(&mut self, spec: chrome::MenuSpec, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_in(window) && self.menu.as_ref().is_some_and(|menu| menu.spec == spec) {
+            self.close_menu(window, true);
+        } else {
+            let cursor = match spec {
+                chrome::MenuSpec::Bitrate => BITRATES
+                    .iter()
+                    .position(|&value| value == self.bitrate)
+                    .unwrap_or(0),
+                chrome::MenuSpec::Mode { field } => {
+                    usize::from(self.values[field] as u32 >= next_boost_fg::FIRST_EXTERNAL)
+                }
+                chrome::MenuSpec::Setting {
+                    field,
+                    first,
+                    count,
+                } => ((self.values[field] - first) as usize).min(count - 1),
+            };
+            let scroll = ScrollHandle::new();
+            scroll.scroll_to_item(cursor);
+            let fallback = if Window::window_handle(window) == self.main_window.into() {
+                &self.focus
+            } else {
+                &self.quick_focus
+            };
+            self.menu = Some(chrome::Menu {
+                spec,
+                cursor,
+                trigger: window.focused(cx).unwrap_or_else(|| fallback.clone()),
+                window: Window::window_handle(window),
+                scroll,
+            });
+            self.menu_focus.focus(window);
+            if Window::window_handle(window) == self.main_window.into() {
+                self.chrome.open_popup();
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, window: &mut Window, restore_focus: bool) {
+        if let Some(menu) = self.menu.take() {
+            self.chrome.close_popup();
+            if restore_focus && menu.window == Window::window_handle(window) {
+                menu.trigger.focus(window);
+            }
+        }
+    }
+
+    fn menu_action(&self, spec: chrome::MenuSpec, option: usize) -> Action {
+        match spec {
+            chrome::MenuSpec::Bitrate => Action::Bitrate(BITRATES[option]),
+            chrome::MenuSpec::Mode { field } => {
+                let value = self.values[field];
+                let external = value as u32 >= next_boost_fg::FIRST_EXTERNAL;
+                let target = if usize::from(external) == option {
+                    value
+                } else if option == 0 {
+                    4.
+                } else {
+                    next_boost_fg::FIRST_EXTERNAL as f32
+                };
+                Action::ChooseSetting(field, target)
+            }
+            chrome::MenuSpec::Setting { field, first, .. } => {
+                Action::ChooseSetting(field, first + option as f32)
+            }
+        }
+    }
+
+    fn menu_input(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.menu_in(w) {
+            return false;
+        }
+        let menu = self.menu.as_mut().unwrap();
+        match e.keystroke.key.as_str() {
+            "tab" => {
+                self.close_menu(w, true);
+                if e.keystroke.modifiers.shift {
+                    w.focus_prev();
+                } else {
+                    w.focus_next();
+                }
+            }
+            "escape" => self.close_menu(w, true),
+            "enter" | "space" => {
+                let (spec, cursor) = (menu.spec, menu.cursor);
+                self.act(self.menu_action(spec, cursor), w, cx);
+            }
+            key => {
+                let Some(cursor) = chrome::menu_cursor(menu.cursor, menu.spec.len(), key) else {
+                    return false;
+                };
+                menu.cursor = cursor;
+                menu.scroll.scroll_to_item(cursor);
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    fn input(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if self.menu_input(e, window, cx) {
+            return;
+        }
+        if window.is_fullscreen() && !self.quick_open && e.keystroke.key == "escape" {
+            window.toggle_fullscreen();
+            cx.stop_propagation();
+            return;
+        }
+        if !self.modal_open() && self.presentation.shows_video(self.status) {
+            if e.keystroke.key == "f9" {
+                self.act(Action::TogglePip, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if self.presentation == Presentation::Pip && e.keystroke.key == "f11" {
+                self.act(Action::Fullscreen, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if self.presentation == Presentation::Player && self.presentation.shows_video(self.status) {
+            match e.keystroke.key.as_str() {
+                "f11" => self.act(Action::Fullscreen, window, cx),
+                "escape" if self.quick_open => self.act(Action::CloseQuick, window, cx),
+                "escape" if window.is_fullscreen() => self.act(Action::Fullscreen, window, cx),
+                "f10" => {
+                    self.quick_open = true;
+                    self.quick_reveal = None;
+                    self.quick_focus_pending = true;
+                    cx.notify();
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.busy {
+            return;
+        }
+        if k.key == "tab" {
+            let start = window.focused(cx);
+            loop {
+                let previous = window.focused(cx);
+                if k.modifiers.shift {
+                    window.focus_prev();
+                } else {
+                    window.focus_next();
+                }
+                let current = window.focused(cx);
+                if !self.modal_open() || self.dialog_focus.contains_focused(window, cx) {
+                    break;
+                }
+                if current == previous || current == start {
+                    self.focus_dialog(window);
+                    break;
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.confirmation.is_some() {
+            if k.key == "escape" {
+                self.act(Action::Cancel, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if !self.page.is_dialog() {
+            if matches!(self.page, Page::Quality | Page::Dlss)
+                && self.search_focus.is_focused(window)
+            {
+                match k.key.as_str() {
+                    "escape" => self.quality_query.clear(),
+                    "backspace" => {
+                        self.quality_query.pop();
+                    }
+                    _ => {
+                        let text = if k.modifiers.control && k.key.eq_ignore_ascii_case("v") {
+                            cx.read_from_clipboard().and_then(|item| item.text())
+                        } else if !k.modifiers.control && !k.modifiers.alt {
+                            k.key_char.clone()
+                        } else {
+                            None
+                        };
+                        if let Some(text) = text {
+                            let available =
+                                80usize.saturating_sub(self.quality_query.chars().count());
+                            self.quality_query
+                                .extend(text.chars().filter(|c| !c.is_control()).take(available));
+                        }
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        let active_field = self
+            .dialog_fields()
+            .iter()
+            .copied()
+            .find(|&i| self.input_focus[i].is_focused(window));
+        match k.key.as_str() {
+            "escape" => self.act(Action::Page(Page::Session), window, cx),
+            "enter" => {
+                let action = if self.page == Page::Login {
+                    Action::Login
+                } else {
+                    match self.pair_step {
+                        PairStep::Search => return,
+                        PairStep::Address => Action::ContinuePair,
+                        PairStep::Credentials => Action::Pair,
+                        PairStep::Complete => Action::Connect,
+                    }
+                };
+                self.act(action, window, cx);
+            }
+            "backspace" => {
+                if let Some(i) = active_field {
+                    self.inputs[i].pop();
+                }
+            }
+            _ if let Some(i) = active_field => {
+                let text = if k.modifiers.control && k.key.eq_ignore_ascii_case("v") {
+                    cx.read_from_clipboard().and_then(|i| i.text())
+                } else if !k.modifiers.control && !k.modifiers.alt {
+                    k.key_char.clone()
+                } else {
+                    None
+                };
+                if let Some(text) = text {
+                    let field = &mut self.inputs[i];
+                    let max = [253usize, 32, 8][i];
+                    field.extend(
+                        text.chars()
+                            .filter(|c| c.is_ascii_graphic() && (i != 2 || c.is_ascii_digit()))
+                            .take(max.saturating_sub(field.len())),
+                    );
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn quick_input(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_input(e, w, cx) {
+            return;
+        }
+        match e.keystroke.key.as_str() {
+            "escape" | "f10" => self.act(Action::CloseQuick, w, cx),
+            "f9" => self.act(Action::TogglePip, w, cx),
+            "f11" => self.act(Action::Fullscreen, w, cx),
+            "tab" if e.keystroke.modifiers.shift => w.focus_prev(),
+            "tab" => w.focus_next(),
+            "pageup" | "pagedown" => {
+                let mut offset = self.quick_scroll.offset();
+                let delta = (self.quick_scroll.bounds().size.height - px(32.)).max(px(32.));
+                offset.y += if e.keystroke.key == "pageup" {
+                    delta
+                } else {
+                    -delta
+                };
+                self.quick_scroll.set_offset(offset);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+    fn button<T: Into<SharedString>>(
+        id: usize,
+        text: T,
+        act: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        Self::button_base(id, act, cx).child(text.into())
+    }
+
+    fn button_base(id: usize, act: Action, cx: &Context<Self>) -> Stateful<Div> {
+        let (base, hover) = match act {
+            Action::Connect
+            | Action::Login
+            | Action::Pair
+            | Action::ContinuePair
+            | Action::Page(Page::Pair) => (ACCENT, ACCENT_HOVER),
+            Action::Page(Page::Session | Page::Quality) | Action::Scan => (PANEL, BUTTON),
+            _ => (BUTTON, BUTTON_HOVER),
+        };
+        Self::action_target(id, act, cx)
+            .px(px(14.))
+            .min_h(px(if matches!(act, Action::ChooseSetting(..)) {
+                30.
+            } else {
+                36.
+            }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(if base == ACCENT {
+                ACCENT
+            } else {
+                CONTROL_BORDER
+            }))
+            .text_size(px(13.5))
+            .font_weight(if base == ACCENT {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(rgb(TEXT))
+            .bg(rgb(base))
+            .hover(move |style| style.bg(rgb(hover)))
+    }
+
+    fn action_target(id: usize, act: Action, cx: &Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("action", id))
+            .focusable()
+            .tab_stop(true)
+            .focus(|style| style.border_1().border_color(rgb(FOCUS)))
+            .on_key_down(cx.listener(move |p, event: &KeyDownEvent, w, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    if Window::window_handle(w) == p.main_window.into() {
+                        p.chrome.input(false);
+                    }
+                    p.act(act, w, cx);
+                }
+            }))
+            .cursor_pointer()
+            .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
+                if Window::window_handle(w) == p.main_window.into() {
+                    p.chrome.input(!event.is_keyboard());
+                }
+                p.act(act, w, cx);
+            }))
+    }
+    fn dialog(&self, cx: &Context<Self>) -> AnyElement {
+        if let Some(confirmation) = self.confirmation {
+            let (title, detail, confirm) = match confirmation {
+                Confirmation::Reset(ResetScope::Filters) => (
+                    "Restaurar Filtros e Upscale?",
+                    "Os ajustes desta página voltam aos padrões do PSFlow. As outras páginas e os presets são mantidos.",
+                    "Restaurar",
+                ),
+                Confirmation::Reset(ResetScope::Dlss) => (
+                    "Restaurar DLSS 5?",
+                    "Os ajustes de DLSS 5 e suas quatro camadas voltam aos padrões. As outras páginas e os presets são mantidos.",
+                    "Restaurar",
+                ),
+                Confirmation::Reset(ResetScope::FrameGen) => (
+                    "Restaurar Frame Generation?",
+                    "Os ajustes de geração de quadros voltam ao padrão, com o gerador desligado. As outras páginas e os presets são mantidos.",
+                    "Restaurar",
+                ),
+                Confirmation::Reset(ResetScope::All) => (
+                    "Redefinir todos os ajustes de vídeo?",
+                    "Filtros, DLSS 5, Frame Generation e o limite de banda voltam aos padrões. Seus presets e o perfil do PS5 são mantidos.",
+                    "Redefinir tudo",
+                ),
+                Confirmation::Unlink(_) => (
+                    "Desvincular o perfil local do PS5?",
+                    "Remove apenas o perfil salvo pelo PSFlow neste computador. O PS5 e os outros aplicativos não são alterados. Para conectar novamente, será preciso vincular de novo.",
+                    "Desvincular",
+                ),
+            };
+            return self.modal(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(23.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(px(21.))
+                            .text_color(rgb(MUTED))
+                            .child(detail),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                Self::button(36_020, "Cancelar", Action::Cancel, cx)
+                                    .track_focus(&self.cancel_focus),
+                            )
+                            .child(
+                                Self::button(36_021, confirm, Action::Confirm, cx)
+                                    .text_color(rgb(0xff827b)),
+                            ),
+                    ),
+            );
+        }
+        let pairing = self.page == Page::Pair;
+        let (title, intro) = if pairing {
+            match self.pair_step {
+                PairStep::Search => (
+                    "Encontre seu PS5",
+                    "Ligue o console e conecte este computador à mesma rede.",
+                ),
+                PairStep::Address => (
+                    "Informe o endereço do PS5",
+                    "No console, abra Configurações → Rede → Status da conexão.",
+                ),
+                PairStep::Credentials => (
+                    "Vincule seu PlayStation 5",
+                    "No PS5, abra Configurações → Sistema → Uso remoto. Ative o Uso remoto e escolha Vincular dispositivo.",
+                ),
+                PairStep::Complete => (
+                    "Seu PS5 está vinculado",
+                    "Nas próximas vezes, conecte diretamente pela visão geral.",
+                ),
+            }
+        } else {
+            (
+                "PIN de login do PS5",
+                "Informe o PIN de login do usuário no console.",
+            )
+        };
+        let mut body = div().flex().flex_col().gap(px(12.));
+        if pairing {
+            let current = match self.pair_step {
+                PairStep::Search | PairStep::Address => 0,
+                PairStep::Credentials => 1,
+                PairStep::Complete => 2,
+            };
+            let mut steps = div().flex().items_center().gap_2().flex_1();
+            for (i, label) in ["Encontrar", "Vincular", "Jogar"].into_iter().enumerate() {
+                if i > 0 {
+                    steps = steps.child(div().w(px(22.)).h(px(1.)).bg(rgb(CONTROL_BORDER)));
+                }
+                let active = i == current;
+                let done = i < current;
+                steps = steps.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.5))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(rgb(if active { TEXT } else { SUBTLE }))
+                        .child(
+                            div()
+                                .size(px(20.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(11.))
+                                .bg(rgb(if active {
+                                    ACCENT
+                                } else if done {
+                                    0x173124
+                                } else {
+                                    BUTTON
+                                }))
+                                .text_color(rgb(if active {
+                                    BACKGROUND
+                                } else if done {
+                                    0x30d158
+                                } else {
+                                    MUTED
+                                }))
+                                .child(if done {
+                                    "✓".into()
+                                } else {
+                                    (i + 1).to_string()
+                                }),
+                        )
+                        .child(label),
+                );
+            }
+            body = body.child(div().flex().items_start().gap_2().child(steps).when(
+                !self.busy,
+                |d| {
+                    d.child(
+                        Self::button(1004, "×", Action::Page(Page::Session), cx)
+                            .rounded_full()
+                            .size(px(34.))
+                            .min_h(px(34.))
+                            .px_0()
+                            .text_size(px(19.)),
+                    )
+                },
+            ));
+        }
+        body = body.child(
+            div()
+                .text_size(px(24.))
+                .line_height(px(28.))
+                .font_weight(FontWeight::BOLD)
+                .child(title)
+                .child(
+                    div()
+                        .mt_2()
+                        .text_size(px(14.))
+                        .line_height(px(21.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(rgb(MUTED))
+                        .child(intro),
+                ),
+        );
+        if pairing && self.pair_step == PairStep::Search {
+            body = body.child(self.discovery_controls(cx));
+        }
+        if pairing && matches!(self.pair_step, PairStep::Credentials | PairStep::Complete) {
+            body = body.child(
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(0x1d1f25))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(17.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("PlayStation 5"),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(3.))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(MUTED))
+                                    .child(format!("Endereço: {}", self.inputs[0])),
+                            ),
+                    ),
+            );
+        }
+        let fields = [
+            ("Endereço do PS5", "IP ou nome na rede"),
+            ("Account ID da PSN", "ID numérico ou Base64"),
+            (
+                if pairing {
+                    "Código exibido no PS5"
+                } else {
+                    "PIN de login"
+                },
+                if pairing {
+                    "8 dígitos"
+                } else {
+                    "Digite os números"
+                },
+            ),
+        ];
+        for &i in self.dialog_fields() {
+            let (label, hint) = fields[i];
+            let input = &self.inputs[i];
+            let value = if input.is_empty() {
+                hint.to_string()
+            } else if i == 2 && !pairing {
+                "•".repeat(input.len())
+            } else {
+                input.clone()
+            };
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(MUTED))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id(("input", i))
+                            .track_focus(&self.input_focus[i])
+                            .px_3()
+                            .h(px(43.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(14.))
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(CONTROL_BORDER))
+                            .focus(|d| d.border_color(rgb(FOCUS)))
+                            .bg(rgb(0x13151a))
+                            .text_color(rgb(if input.is_empty() { SUBTLE } else { TEXT }))
+                            .cursor_text()
+                            .child(value),
+                    ),
+            );
+        }
+        if pairing && self.pair_step == PairStep::Credentials && !self.busy {
+            body = body.child(Self::action_target(1002, Action::AccountHelp, cx)
+                .text_size(px(13.)).text_color(rgb(ACCENT)).underline()
+                .child("Encontrar meu Account ID no Pyrosoft (abre no navegador)"))
+                .child(div().rounded_lg().border_1().border_color(rgb(BORDER)).bg(rgb(0x1a1c22))
+                    .child(Self::action_target(1003, Action::TogglePairHelp, cx).p_3().text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(if self.pair_help_open { "▾ Onde encontrar os dados do vínculo?" } else { "▸ Onde encontrar os dados do vínculo?" }))
+                    .when(self.pair_help_open, |d| d.child(div().px_3().pb_3().text_size(px(13.)).text_color(rgb(MUTED))
+                        .child("Use o código temporário exibido no PS5 e o Account ID da conta da PSN vinculada ao console."))));
+        }
+        if !self.notice.is_empty() {
+            body = body.child(div().text_sm().child(self.notice.clone()));
+        }
+        if !self.busy {
+            let (back, back_action, next) = if pairing {
+                match self.pair_step {
+                    PairStep::Search => ("Cancelar", Action::Page(Page::Session), None),
+                    PairStep::Address => (
+                        "Voltar",
+                        Action::PairStep(PairStep::Search),
+                        Some(("Continuar", Action::ContinuePair)),
+                    ),
+                    PairStep::Credentials => (
+                        "Voltar",
+                        Action::PairStep(PairStep::Address),
+                        Some(("Vincular console", Action::Pair)),
+                    ),
+                    PairStep::Complete => (
+                        "Agora não",
+                        Action::Page(Page::Session),
+                        Some(("Conectar", Action::Connect)),
+                    ),
+                }
+            } else {
+                (
+                    "Cancelar",
+                    Action::Page(Page::Session),
+                    Some(("Enviar PIN", Action::Login)),
+                )
+            };
+            let actions = div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .mt_2()
+                .pt_4()
+                .border_t_1()
+                .border_color(rgb(BORDER))
+                .when_some(next, |d, (label, action)| {
+                    d.child(Self::button(1001, label, action, cx))
+                })
+                .child(Self::button(1000, back, back_action, cx).bg(rgb(PANEL)));
+            body = body.child(actions);
+        }
+        self.modal(body)
+    }
+
+    fn modal(&self, body: Div) -> AnyElement {
+        div()
+            .id("setup-overlay")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(12.))
+            .bg(rgba(0x05060ab8))
+            .child(
+                div()
+                    .id("console-dialog")
+                    .track_focus(&self.dialog_focus)
+                    .tab_group()
+                    .w(px(500.))
+                    .max_w_full()
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(CONTROL_BORDER))
+                    .bg(rgb(PANEL))
+                    .p(px(26.))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+}
+mod dashboard;
+impl Render for Portal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if Window::window_handle(window) != self.main_window.into() {
+            if !self.menu_in(window) && !self.quick_focus.contains_focused(window, cx) {
+                self.quick_focus.focus(window);
+            }
+            let reveal = self.quick_reveal.filter(|_| self.quick_open);
+            let (opacity, active) = chrome::sidebar_opacity(
+                reveal,
+                std::time::Instant::now(),
+                reveal.is_some() && chrome::animations_enabled(),
+            );
+            if active {
+                window.request_animation_frame();
+            } else {
+                self.quick_reveal = None;
+            }
+            return div()
+                .id("quick-window")
+                .track_focus(&self.quick_focus)
+                .size_full()
+                .font_family("Instrument Sans")
+                .bg(rgb(BACKGROUND))
+                .text_color(rgb(TEXT))
+                .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
+                .when(
+                    self.quick_open
+                        || (self.feedback_text.is_empty()
+                            && self.next_boost_fg.final_fps.is_none()),
+                    |d| d.child(self.quick_panel(opacity, cx)),
+                )
+                .when(
+                    !self.quick_open
+                        && (!self.feedback_text.is_empty()
+                            || self.next_boost_fg.final_fps.is_some()),
+                    |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .h(px(48.))
+                                .flex()
+                                .items_center()
+                                .px_4()
+                                .bg(rgb(PANEL))
+                                .text_sm()
+                                .child(if self.feedback_text.is_empty() {
+                                    format!("{} FPS", self.next_boost_fg.final_fps.unwrap_or(0))
+                                } else {
+                                    self.feedback_text.clone()
+                                }),
+                        )
+                    },
+                )
+                .into_any_element();
+        }
+        self.fullscreen = window.is_fullscreen();
+        let dialog = self.modal_open();
+        if dialog && !self.dialog_focus.contains_focused(window, cx) {
+            self.focus_dialog(window);
+        } else if !dialog && !self.menu_in(window) && !self.focus.contains_focused(window, cx) {
+            self.focus.focus(window);
+        }
+        let page = if self.page.is_dialog() {
+            Page::Session
+        } else {
+            self.page
+        };
+        let player = page == Page::Stream && matches!(self.status, 2..=3);
+        self.chrome.begin(!player && chrome::animations_enabled());
+        let session = self.session_chrome.observe(self.status);
+        let session_changed = self.session_chrome != session;
+        self.session_chrome = session;
+        let visible_session_change = page == Page::Stream
+            && !self.local_preview
+            && session_changed
+            && matches!(
+                session,
+                chrome::Session::Opening | chrome::Session::Reopening | chrome::Session::Failed
+            );
+        if visible_session_change || self.chrome_page.is_some_and(|previous| previous != page) {
+            self.chrome.enter_content(visible_session_change);
+        }
+        self.chrome_page = Some(page);
+        let live = matches!(self.status, 1..=3);
+        let width = f32::from(window.viewport_size().width);
+        self.pip_rect = (self.presentation == Presentation::Pip)
+            .then(|| {
+                PipRect::for_client(
+                    width as i32,
+                    f32::from(window.viewport_size().height) as i32,
+                )
+            })
+            .flatten();
+        let split = width > 880.;
+        let mut col = div()
+            .id(("content", page as usize))
+            .min_w_0()
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .when(self.menu_in(window), |col| {
+                col.on_scroll_wheel(cx.listener(|p, _, w, cx| {
+                    p.close_menu(w, true);
+                    cx.notify();
+                }))
+            })
+            .flex()
+            .flex_col()
+            .px(px((width * 0.032).clamp(18., 44.)))
+            .pt(px((width * 0.036).clamp(24., 48.)))
+            .pb(px(72.));
+        let (title, intro) = match page {
+            Page::Session => (
+                "Remote Play",
+                "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
+            ),
+            Page::Quality => (
+                "Qualidade de imagem",
+                "Ajuste antisserrilhamento, upscale, HDR e filtros de pós-processamento.",
+            ),
+            Page::Dlss => (
+                "DLSS 5",
+                "Para reduzir o trabalho da GPU, aplique o DLSS antes do upscaling.",
+            ),
+            Page::FrameGen => (
+                "Frame Generation",
+                "Configure o gerador de quadros e o multiplicador para suavizar a taxa de quadros.",
+            ),
+            Page::Network => (
+                "Configurações",
+                "Gerencie consoles na rede local e preferências do PSFlow.",
+            ),
+            Page::About => ("Sobre", "PSFlow Desktop"),
+            _ => ("", ""),
+        };
+        if !title.is_empty() {
+            col = col.child(self.page_header(
+                title,
+                intro,
+                width,
+                matches!(page, Page::Quality | Page::Dlss),
+                match page {
+                    Page::Quality => Some(ResetScope::Filters),
+                    Page::Dlss => Some(ResetScope::Dlss),
+                    Page::FrameGen => Some(ResetScope::FrameGen),
+                    _ => None,
+                },
+                cx,
+            ));
+        }
+        if !dialog && !self.notice.is_empty() {
+            col = col.child(
+                div()
+                    .mb_3()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(CONTROL_BORDER))
+                    .bg(rgb(PANEL))
+                    .child(self.notice.clone()),
+            );
+        }
+        match page {
+            Page::Pair | Page::Login => unreachable!(),
+            Page::Session => {
+                col = col.child(
+                    div()
+                        .max_w(px(960.))
+                        .child(self.console_card(cx))
+                        .child(self.streaming_card(split, cx).mt(px(32.))),
+                );
+            }
+            Page::Stream => {
+                if self.status == 1 {
+                    col = col.child(self.page_header(
+                        if session == chrome::Session::Reopening {
+                            "Reconectando ao PS5…"
+                        } else {
+                            "Conectando ao PS5…"
+                        },
+                        "A imagem aparece assim que o console iniciar a transmissão.",
+                        width,
+                        false,
+                        None,
+                        cx,
+                    ));
+                } else if !live {
+                    if !self.local_preview && session == chrome::Session::Failed {
+                        col = col.child(self.page_header(
+                            "Falha na sessão",
+                            "Não foi possível manter a transmissão. Conecte-se novamente para tentar outra vez.",
+                            width,
+                            false,
+                            None,
+                            cx,
+                        ));
+                    }
+                    col = col
+                        .child(self.console_card(cx))
+                        .child(self.streaming_card(split, cx).mt(px(32.)));
+                }
+            }
+            Page::Network => col = col.child(self.network_page(split, cx)),
+            Page::About => {
+                col = col.child(Self::card(
+                    "PSFlow",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child("Remote Play para PlayStation 5")
+                        .child(format!("Versão {}", env!("CARGO_PKG_VERSION")))
+                        .child(Self::button(
+                            36_001,
+                            "Voltar às configurações",
+                            Action::Page(Page::Network),
+                            cx,
+                        )),
+                ));
+            }
+            Page::Quality | Page::Dlss if !self.quality_query.trim().is_empty() => {
+                col = col.child(self.search_results(page, cx))
+            }
+            Page::Quality => col = col.child(self.filters_page(split, cx)),
+            Page::Dlss => col = col.child(self.dlss_page(split, cx)),
+            Page::FrameGen => col = col.child(self.fg_page(split, cx)),
+        }
+        let root = div()
+            .relative()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, e, w, cx| v.input(e, w, cx)))
+            .size_full()
+            .bg(rgb(BACKGROUND))
+            .text_color(rgb(TEXT))
+            .font_family("Instrument Sans")
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .when(!player, |row| row.child(self.navigation(page, cx)))
+                    .child(col.opacity(self.chrome.content_opacity())),
+            )
+            .when_some(
+                self.pip_rect
+                    .filter(|_| !dialog && self.presentation.shows_video(self.status)),
+                |root, rect| root.child(self.pip_card(rect, cx)),
+            )
+            .when(dialog, |root| root.child(self.dialog(cx)));
+        if self.chrome.pending() {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+        root.into_any_element()
+    }
+}
+fn main() {
+    // GPUI's DirectComposition surface can cover the native DXGI child.
+    // Set the renderer mode before GPUI starts any threads.
+    unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
+    Application::new().with_assets(dashboard::Assets).run(|cx| {
+        cx.text_system()
+            .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
+                "../assets/InstrumentSans.ttf"
+            ))])
+            .expect("carregar Instrument Sans");
+
+        let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
+        let main = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(b)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("PSFlow".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                |w, cx| cx.new(|cx| Portal::new(w, cx)),
+            )
+            .expect("janela GPUI");
+        let view = main.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let panel = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(QUICK_WIDTH as f32), px(540.)),
+                        cx,
+                    ))),
+                    titlebar: None,
+                    focus: false,
+                    show: false,
+                    is_movable: false,
+                    is_resizable: false,
+                    is_minimizable: false,
+                    ..Default::default()
+                },
+                move |w, cx| {
+                    let RawWindowHandle::Win32(handle) =
+                        HasWindowHandle::window_handle(w).unwrap().as_raw()
+                    else {
+                        unreachable!()
+                    };
+                    view.update(cx, |p, _| p.quick_hwnd = handle.hwnd.get());
+                    view
+                },
+            )
+            .expect("janela de ajustes");
+        cx.spawn(async move |cx| {
+            if let Ok((media, hwnd)) =
+                panel.update(cx, |p, _, _| (Rc::clone(&p.media), p.quick_hwnd))
+                && !media.0.is_null()
+            {
+                unsafe { portal_attach_panel(media.0, hwnd) };
+            }
+        })
+        .detach();
+        cx.on_window_closed(move |cx| {
+            if !cx.windows().contains(&main.into()) {
+                unsafe { portal_cancel_measure() };
+                cx.quit();
+            }
+        })
+        .detach();
+        let _ = main.update(cx, |_, w, _| w.activate_window());
+        cx.activate(true);
+    });
+}

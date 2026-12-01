@@ -1,0 +1,100 @@
+--- a/include/veyra/pipeline/EnhanceGraph.h
++++ b/include/veyra/pipeline/EnhanceGraph.h
+@@ -835,4 +835,6 @@
+         return hudLock_ && hudLock_->dynamicActive() ? 1 : 2;
+     }
++    bool hudReticleActive() const { return bool(hudProtect_); }
++    bool hudSubtitlesActive() const { return bool(subtitleHold_); }
+     bool xessEnabled() const { return desc_.enableFg && !desc_.noFeatures && !desc_.stillImage && desc_.frameGenerationBackend==engine::FrameGenerationBackend::XeSS; }
+     bool fsrEnabled() const { return desc_.enableFg && !desc_.noFeatures && !desc_.stillImage && engine::fsrFrameGeneration(desc_.frameGenerationBackend); }
+--- a/include/veyra/engine/EngineController.h
++++ b/include/veyra/engine/EngineController.h
+@@ -199,4 +199,5 @@
+     int hudLockState=0;
+     int dynamicHudState=0;
++    bool hudReticleActive=false,hudSubtitlesActive=false;
+     // Live FG output hint (DisplayFgBudget.h), never applied automatically:
+     // 0 = the output fits the panel, 1 = suggest turning generation off,
+--- a/src/engine/EngineController.cpp
++++ b/src/engine/EngineController.cpp
+@@ -10,4 +10,5 @@
+ #include "veyra/engine/VideoExportJob.h"
+ #include "veyra/engine/LivePresentationTiming.h"
++#include "remote_vfg_policy.h"
+ #include "veyra/engine/PresentationScheduler.h"
+ #include "veyra/engine/DeadlineWait.h"
+@@ -1307,4 +1308,6 @@
+                 snapshot_.hudLockState=graph->hudLockState();
+                 snapshot_.dynamicHudState=graph->dynamicHudState();
++                snapshot_.hudReticleActive=graph->hudReticleActive();
++                snapshot_.hudSubtitlesActive=graph->hudSubtitlesActive();
+                 if(fgMultiFrameMaxCap_>0)veyra::log::info("settings",std::format("frame-generation capability: maxGeneratedFrames={} maxMultiplier={}",fgMultiFrameMaxCap_,fgMultiFrameMaxCap_+1));
+                 veyra::log::info("settings",std::format("xess capability: active={} maxInterpolatedFrames={} unlockApplied={} intelNative={}",presenter->xessActive(),xessMaxInterpolatedFramesCap_,!snapshot_.xessIntelNative&&xessState.applied,snapshot_.xessIntelNative));
+@@ -3579,4 +3582,5 @@
+                     capturePairInterval100ns(phaseDuration,activeSource->info().averageFps,lastProcessedPtsMs,pts,historyReset||gapCandidate||dedupHoldInterval100ns>0):
+                     livePhaseInterval100ns(pkt.duration,activeSource->info().averageFps/(isScreen&&halfRate?2:1),isScreen);
++                const bool protectRealDeadline=isRemote&&options.fg&&options.settings.frameGenerationBackend==FrameGenerationBackend::Vfg;
+                 const auto processingAllowance=isCapture&&options.fg&&!presentSinkFrameGeneration(options.settings.frameGenerationBackend)?
+                     fgBudget.processingAllowance(host100ns(),liveInterval):0;
+@@ -3671,5 +3675,12 @@
+                         }
+                         const auto deadline=liveTimeline.deadline(lastGenerated);
+-                        const bool admitted=!held&&fgBudget.admitBy(deadline,earliest);
++                        const bool olderVfgPending=protectRealDeadline&&std::any_of(pendingCompletions.begin(),pendingCompletions.end(),[](const auto& watch){
++                            const auto& out=watch->output;
++                            return !pipeline::fenceComplete(out.genFenceObject.Get(),out.genFenceValue);
++                        });
++                        const bool fits=protectRealDeadline?
++                            psflow::remoteVfgAdmission(deadline>=earliest,olderVfgPending,earliest+100000,liveTimeline.deadline(batch.b100ns)):
++                            deadline>=earliest;
++                        const bool admitted=!held&&fgBudget.admitBy(deadline,fits?earliest:deadline+1);
+                         if(adjustPhase&&!admitted&&!precedingHalfRatePair)pairLatency.observe(now,neededPhase);
+                         logAdmission(batch,now,deadline,elapsed,presentP95,admitted,warmingHistory,pairAnchoredLive?(isStream?"decoded-pair":"capture-pair"):"continuous");
+@@ -4099,5 +4110,5 @@
+                         &xb,
+ #endif
+-                        &seekDecoded,&seekStarted,&seekDemuxDone,&audio,&audioPipe,&audioStarted,&cadence,&ctx,&fileAudioAlignPending,&fileAwaitingVideo,&fileInputEnded,&generatedDropCap,&generatedDropCapacity,&generatedDropDeadline,&playbackRate,&frameFlow,&graph,&host100ns,&isCapture,&isImage,&liveArrival,&livePresent,&liveScheduler,&nextFgDeadlineLog,&nowMs,&options,&pendingCompletions,&physicalCapture,&processingGraph,&presentEntryDeviation,&presentReturnDeviation,&presentationEffective,&presentationGeneration,&presentationSkippedGenerated,&presenter,&ring,&runSessionId,&seekPreviewPending,&observeFrameReady,&traceSubframe,&traceCpu,&captureStarting,&rawFirstPresent,&lastRawPresent,&firstEnhancedRevision,&retiredCapturePreview,&capturePreviewWindow,&rawSurfaceRevealed,privateTrace,traceSubframes,watch,step,timeline,captureArrival,sourceArrivalHost=pkt.arrivalHost100ns,baselineReady,delayEnhanced,activeSeekId,lineage,jobGeneration,rereadCached,sourceIntervalMs,submitThenPresent,generatedGrace=liveGeneratedGrace,smoothedCapacity=smoothTransportAnchor||smoothContentAnchor,halfRate,captureClockCorrected,driverPts100ns,flow=frameFlow,&deadlineMargin,learnDeadlineMargin=marginPair&&!precedingHalfRatePair,pairExtra](int64_t now)->LiveGpuScheduler::Step{
++                        &seekDecoded,&seekStarted,&seekDemuxDone,&audio,&audioPipe,&audioStarted,&cadence,&ctx,&fileAudioAlignPending,&fileAwaitingVideo,&fileInputEnded,&generatedDropCap,&generatedDropCapacity,&generatedDropDeadline,&playbackRate,&frameFlow,&graph,&host100ns,&isCapture,&isImage,&liveArrival,&livePresent,&liveScheduler,&nextFgDeadlineLog,&nowMs,&options,&pendingCompletions,&physicalCapture,&processingGraph,&presentEntryDeviation,&presentReturnDeviation,&presentationEffective,&presentationGeneration,&presentationSkippedGenerated,&presenter,&ring,&runSessionId,&seekPreviewPending,&observeFrameReady,&traceSubframe,&traceCpu,&captureStarting,&rawFirstPresent,&lastRawPresent,&firstEnhancedRevision,&retiredCapturePreview,&capturePreviewWindow,&rawSurfaceRevealed,privateTrace,traceSubframes,watch,step,timeline,captureArrival,sourceArrivalHost=pkt.arrivalHost100ns,baselineReady,delayEnhanced,activeSeekId,lineage,jobGeneration,rereadCached,sourceIntervalMs,submitThenPresent,generatedGrace=liveGeneratedGrace,protectRealDeadline,smoothedCapacity=smoothTransportAnchor||smoothContentAnchor,halfRate,captureClockCorrected,driverPts100ns,flow=frameFlow,&deadlineMargin,learnDeadlineMargin=marginPair&&!precedingHalfRatePair,pairExtra](int64_t now)->LiveGpuScheduler::Step{
+
+                         using State=LiveGpuScheduler::State;auto& batch=watch->output;auto& s=*step;
+@@ -4123,5 +4134,8 @@
+                             const double itemPtsMs=double(item.pts100ns)/10000;
+                             const auto decisionTime=host100ns();
+-                            const bool generationExpired=generated&&(isCapture?timeline.expired(item.pts100ns,decisionTime,generatedGrace):!fileAwaitingVideo&&previewGeneratedExpired(nowMs(),itemPtsMs));
++                            const auto cutoff=generated&&protectRealDeadline?
++                                psflow::syntheticCutoff(timeline.deadline(item.pts100ns),generatedGrace,timeline.deadline(batch.batch.b100ns)):INT64_MAX;
++                            const bool generationExpired=generated&&(protectRealDeadline?decisionTime>=cutoff:
++                                isCapture?timeline.expired(item.pts100ns,decisionTime,generatedGrace):!fileAwaitingVideo&&previewGeneratedExpired(nowMs(),itemPtsMs));
+                             // XeSS shares the producer queue; native no-FG capture has an explicit GPU-side fence wait.
+                             const bool early=submitThenPresent&&!generated&&!watch->ready;
+@@ -4142,5 +4156,5 @@
+                                 }
+                                 s.seenUnfinished[s.next]=true;
+-                                return {State::Pending,host100ns()+2000};
++                                return {State::Pending,std::min(host100ns()+2000,cutoff)};
+                             }
+                             if(readiness==PreviewFrameReadiness::Invalid){
+@@ -4161,5 +4175,5 @@
+                             if(readiness==PreviewFrameReadiness::Expired){++generatedDropDeadline;++s.dropped;++s.handled;++s.next;s.deadlineStart.reset();s.capacityStart.reset();continue;}
+                             if(!s.deadlineStart)s.deadlineStart=Clock::now();
+-                            if(isCapture){if(host100ns()<timeline.deadline(item.pts100ns))return {State::Pending,timeline.deadline(item.pts100ns),timeline.paced()&&!presenter->providerOwnedPresentation()};}
++                            if(isCapture){if(host100ns()<timeline.deadline(item.pts100ns))return {State::Pending,std::min(timeline.deadline(item.pts100ns),cutoff),timeline.paced()&&!presenter->providerOwnedPresentation()};}
+                             else if(!fileAwaitingVideo){
+                                 if(audioStarted)audioPipe.videoReady(itemPtsMs);
+@@ -4194,5 +4208,5 @@
+                                     ++generatedDropCap;++s.dropped;++s.handled;++s.next;s.deadlineStart.reset();continue;
+                                 }
+-                                if(optionalNow<due)return {State::Pending,due};
++                                if(optionalNow<due)return {State::Pending,std::min(due,cutoff)};
+                             }
+                             // Explicit VSync: one present of display capacity per present, so a
+@@ -4221,5 +4235,8 @@
+                                     }
+                                 }
+-                                return {State::Pending,optionalNow+2000};
++                                return {State::Pending,std::min(optionalNow+2000,cutoff)};
++                            }
++                            if(generated&&protectRealDeadline&&host100ns()>=cutoff){
++                                ++generatedDropDeadline;++s.dropped;++s.handled;++s.next;s.deadlineStart.reset();s.capacityStart.reset();continue;
+                             }
+                             if(privateTrace&&s.capacityStart)traceCpu("DisplayCapacityWait",batch.batch,optionalNow,elapsedMs(*s.capacityStart),&item);
