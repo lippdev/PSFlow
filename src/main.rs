@@ -24,7 +24,7 @@ const FOCUS: u32 = 0xffffff;
 const QUICK_WIDTH: i32 = 352;
 const COMPACT_SIDEBAR: f32 = 232.;
 const DESKTOP_SIDEBAR: f32 = 252.;
-const EDGE: i32 = 12;
+const EDGE: i32 = 14;
 const DISPLAY_FONT: &str = "PSFlow Bricolage";
 const BODY_FONT: &str = "PSFlow Source Sans";
 const ACCENT_INK: u32 = 0x0b0c0e;
@@ -152,7 +152,7 @@ struct Portal {
     report: Option<PathBuf>,
     capture_message: String,
     quick_open: bool,
-    quick_motion: chrome::DrawerMotion,
+    quick_motion: chrome::ReversibleMotion,
     quick_hwnd: isize,
     quick_focus: FocusHandle,
     quick_focus_pending: bool,
@@ -162,6 +162,8 @@ struct Portal {
     previous_x: i32,
     previous_multiplier: f32,
     menu: Option<chrome::Menu>,
+    closing_menu: Option<chrome::Menu>,
+    popup_motion: chrome::ReversibleMotion,
     menu_focus: FocusHandle,
     chrome: chrome::Motion,
     chrome_page: Option<Page>,
@@ -305,7 +307,7 @@ impl Portal {
                                 {
                                     p.leave_at = None;
                                     true
-                                } else if p.quick_open && !(0..QUICK_WIDTH + 10).contains(&x) {
+                                } else if p.quick_open && !(0..QUICK_WIDTH).contains(&x) {
                                     p.leave_at
                                         .get_or_insert_with(std::time::Instant::now)
                                         .elapsed()
@@ -512,6 +514,8 @@ impl Portal {
             previous_x: -1,
             previous_multiplier: DEFAULT_FG_TOGGLE_MULTIPLIER,
             menu: None,
+            closing_menu: None,
+            popup_motion: Default::default(),
             menu_focus: cx.focus_handle().tab_stop(false),
             chrome: chrome::Motion::default(),
             chrome_page: None,
@@ -1248,6 +1252,14 @@ impl Portal {
             } else {
                 &self.quick_focus
             };
+            let now = std::time::Instant::now();
+            let reversing = self.closing_menu.take().is_some_and(|menu| {
+                menu.spec == spec && menu.window == Window::window_handle(window)
+            });
+            if !reversing {
+                self.popup_motion.set_popup(false, false, now);
+            }
+            self.popup_motion.set_popup(true, self.chrome.pointer_input() && chrome::animations_enabled(), now);
             self.menu = Some(chrome::Menu {
                 spec,
                 cursor,
@@ -1256,19 +1268,19 @@ impl Portal {
                 scroll,
             });
             self.menu_focus.focus(window);
-            if Window::window_handle(window) == self.main_window.into() {
-                self.chrome.open_popup();
-            }
+
         }
         cx.notify();
     }
 
     fn close_menu(&mut self, window: &mut Window, restore_focus: bool) {
         if let Some(menu) = self.menu.take() {
-            self.chrome.close_popup();
+            let now = std::time::Instant::now();
+            self.popup_motion.set_popup(false, self.chrome.pointer_input() && chrome::animations_enabled(), now);
             if restore_focus && menu.window == Window::window_handle(window) {
                 menu.trigger.focus(window);
             }
+            self.closing_menu = self.popup_motion.active(now).then_some(menu);
         }
     }
 
@@ -1923,6 +1935,12 @@ impl Portal {
 mod dashboard;
 impl Render for Portal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = std::time::Instant::now();
+        if self.popup_motion.active(now) {
+            window.on_next_frame(|window, _| window.refresh());
+        } else {
+            self.closing_menu = None;
+        }
         if Window::window_handle(window) != self.main_window.into() {
             if self.quick_open
                 && !self.menu_in(window)

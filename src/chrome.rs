@@ -36,6 +36,24 @@ pub(super) fn focus_ring() -> Vec<BoxShadow> {
     }]
 }
 
+fn ease_out(time: f32) -> f32 {
+    if time <= 0. || time >= 1. {
+        return time;
+    }
+    // Invert the x coordinate of cubic-bezier(0.22, 1, 0.36, 1).
+    let (mut low, mut high) = (0_f32, 1_f32);
+    for _ in 0..15 {
+        let t = (low + high) * 0.5;
+        let s = 1. - t;
+        if 3. * s * s * t * 0.22 + 3. * s * t * t * 0.36 + t * t * t < time {
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    1. - (1. - (low + high) * 0.5).powi(3)
+}
+
 #[derive(Clone, Copy)]
 struct Tween {
     from: f32,
@@ -59,7 +77,11 @@ impl Tween {
     fn value(self, now: Instant, duration: Duration) -> f32 {
         let t = (now.saturating_duration_since(self.since).as_secs_f32() / duration.as_secs_f32())
             .clamp(0., 1.);
-        self.target + (self.from - self.target) * (1. - t).powi(3)
+        if t >= 1. {
+            self.target
+        } else {
+            self.from + (self.target - self.from) * ease_out(t)
+        }
     }
 
     fn retarget(&mut self, target: f32, now: Instant, duration: Duration) {
@@ -165,6 +187,7 @@ pub(super) struct MenuAnchor {
     pub(super) trigger: std::rc::Rc<Cell<Bounds<Pixels>>>,
     pub(super) minimum: Size<Pixels>,
     pub(super) keep_all_visible: bool,
+    pub(super) progress: f32,
 }
 
 impl IntoElement for MenuAnchor {
@@ -234,6 +257,7 @@ impl Element for MenuAnchor {
             bounds.origin.y = (if opens_above { above } else { below })
                 .clamp(margin, (viewport.height - height - margin).max(margin));
         }
+        bounds.origin.y -= px(4. * (1. - self.progress));
         let mut menu = self
             .menu
             .take()?
@@ -268,42 +292,62 @@ impl Element for MenuAnchor {
     }
 }
 
-pub(super) struct DrawerMotion {
+pub(super) struct ReversibleMotion {
     progress: Tween,
     duration: Duration,
+    shortening: f32,
 }
 
-impl Default for DrawerMotion {
+impl Default for ReversibleMotion {
     fn default() -> Self {
         Self {
             progress: Tween::at(0., Instant::now()),
-            duration: DRAWER,
+            duration: Duration::ZERO,
+            shortening: 1.,
         }
     }
 }
 
-impl DrawerMotion {
-    pub(super) fn set_open(&mut self, open: bool, animate: bool, now: Instant) {
+impl ReversibleMotion {
+    fn set(&mut self, open: bool, animate: bool, now: Instant, duration: Duration) {
         let target = if open { 1. } else { 0. };
         if !animate {
             self.progress = Tween::at(target, now);
+            self.duration = Duration::ZERO;
+            self.shortening = 1.;
         } else if self.progress.target != target {
-            let from = self.progress.value(now, self.duration);
-            self.duration = if open {
-                DRAWER
+            let from = self.value(now);
+            self.shortening = if self.active(now) {
+                // Both endpoints are binary. A direction change is a CSS reversal.
+                let elapsed = now.saturating_duration_since(self.progress.since);
+                let eased = ease_out(elapsed.as_secs_f32() / self.duration.as_secs_f32());
+                (eased * self.shortening + 1. - self.shortening).clamp(0., 1.)
             } else {
-                Duration::from_millis(170)
+                1.
             };
-            self.progress = Tween {
-                from,
-                target,
-                since: now,
-            };
+            self.duration = duration.mul_f32(self.shortening);
+            self.progress = Tween { from, target, since: now };
         }
     }
 
+    pub(super) fn set_open(&mut self, open: bool, animate: bool, now: Instant) {
+        self.set(open, animate, now, if open { DRAWER } else { Duration::from_millis(170) });
+    }
+
+    pub(super) fn set_popup(&mut self, open: bool, animate: bool, now: Instant) {
+        self.set(open, animate, now, if open { POPUP } else { TOGGLE });
+    }
+
     pub(super) fn width(&self, now: Instant) -> i32 {
-        (self.progress.value(now, self.duration) * super::QUICK_WIDTH as f32).round() as i32
+        (self.value(now) * super::QUICK_WIDTH as f32).round() as i32
+    }
+
+    pub(super) fn active(&self, now: Instant) -> bool {
+        self.progress.active(now, self.duration)
+    }
+
+    pub(super) fn value(&self, now: Instant) -> f32 {
+        if self.active(now) { self.progress.value(now, self.duration) } else { self.progress.target }
     }
 }
 
@@ -313,7 +357,6 @@ pub(super) struct Motion {
     pointer: bool,
     active: Cell<bool>,
     content: Tween,
-    popup: Tween,
     nav: [Option<Tween>; 2],
     switches: RefCell<BTreeMap<usize, Tween>>,
 }
@@ -327,7 +370,6 @@ impl Default for Motion {
             pointer: false,
             active: Cell::new(false),
             content: Tween::at(1., now),
-            popup: Tween::at(1., now),
             nav: [None; 2],
             switches: RefCell::default(),
         }
@@ -349,7 +391,6 @@ impl Motion {
         self.active.set(false);
         if !enabled {
             self.content = Tween::at(1., self.now);
-            self.popup = Tween::at(1., self.now);
             self.nav = [None; 2];
             self.switches.get_mut().clear();
         }
@@ -375,15 +416,6 @@ impl Motion {
         self.content = self.entrance(self.content, 0.88, CONTENT, session || self.pointer);
     }
 
-    pub(super) fn open_popup(&mut self) {
-        self.now = Instant::now();
-        self.popup = self.entrance(self.popup, 0.25, POPUP, self.pointer);
-    }
-
-    pub(super) fn close_popup(&mut self) {
-        self.popup = Tween::at(1., self.now);
-    }
-
     fn sample(&self, value: Tween, duration: Duration) -> f32 {
         if value.active(self.now, duration) {
             self.active.set(true);
@@ -393,10 +425,6 @@ impl Motion {
 
     pub(super) fn content_opacity(&self) -> f32 {
         self.sample(self.content, CONTENT)
-    }
-
-    pub(super) fn popup_opacity(&self) -> f32 {
-        self.sample(self.popup, POPUP)
     }
 
     pub(super) fn nav_marker(&mut self, rail: usize, target: Option<f32>) -> Option<Pixels> {
@@ -513,7 +541,7 @@ mod tests {
     #[test]
     fn drawer_reverses_from_current_width_and_keyboard_is_immediate() {
         let now = Instant::now();
-        let mut drawer = DrawerMotion::default();
+        let mut drawer = ReversibleMotion::default();
         drawer.set_open(true, true, now);
         let turn = now + Duration::from_millis(90);
         let partial = drawer.width(turn);
