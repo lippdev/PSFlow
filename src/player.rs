@@ -199,8 +199,8 @@ pub(super) struct PipRect {
 }
 
 impl PipRect {
-    pub(super) const PLAYER_HEADER: i32 = 56;
-    pub(super) const PLAYER_FOOTER: i32 = 54;
+    pub(super) const PLAYER_HEADER: i32 = 67;
+    pub(super) const PLAYER_FOOTER: i32 = 65;
 
     pub(super) fn for_player(width: i32, height: i32) -> Option<Self> {
         (width > 0 && height > Self::PLAYER_HEADER + Self::PLAYER_FOOTER).then_some(Self {

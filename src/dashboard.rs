@@ -736,16 +736,14 @@ impl Portal {
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
-                .rounded_lg()
-                .border_1()
+                .border_t_1()
                 .border_color(rgb(BORDER))
-                .px_2()
                 .py_1()
                 .child(
                     div()
                         .py_1()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(13.))
+                        .text_size(px(15.))
                         .child(label),
                 )
                 .child(body)
@@ -774,9 +772,9 @@ impl Portal {
                     .flex_shrink_0()
                     .flex_wrap()
                     .items_center()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
+                    .gap_2()
+                    .px_4()
+                    .h(px(63.))
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .child(
@@ -791,8 +789,9 @@ impl Portal {
                     .child(
                         Self::button_base(9115, Action::PinQuick, cx)
                             .child(icon("Pin.svg", if self.pinned { ACCENT_INK } else { TEXT }))
-                            .min_h(px(30.))
-                            .px_2()
+                            .size(px(38.))
+                            .min_h(px(38.))
+                            .px_0()
                             .text_size(px(12.))
                             .when(self.pinned, |d| d.bg(rgb(TEXT)).text_color(rgb(BACKGROUND))),
                     )
@@ -800,8 +799,8 @@ impl Portal {
                         Self::button_base(9102, Action::CloseQuick, cx)
                             .track_focus(&self.quick_close_focus)
                             .child(icon("X.svg", TEXT))
-                            .size(px(30.))
-                            .min_h(px(30.))
+                            .size(px(38.))
+                            .min_h(px(38.))
                             .px_0()
                             .text_size(px(17.)),
                     ),
@@ -826,7 +825,7 @@ impl Portal {
                             cx.notify();
                         }
                     }))
-                    .child(stats)
+                    .when(!self.local_preview, |d| d.child(stats))
                     .when(!self.local_preview, |d| {
                         d.child(card(
                             "Transmissão",
