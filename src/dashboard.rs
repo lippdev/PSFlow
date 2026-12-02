@@ -581,7 +581,7 @@ impl Portal {
                         }
                     }))
                     .child(stats)
-                    .when(!self.local_preview, |d| d.child(card("Transmissão", self.bitrate_control(true, cx))))
+                    .when(!self.local_preview, |d| d.child(card("Transmissão", div().child(self.bitrate_control(true, cx)))))
                     .child(card("Frame Generation", frame_gen))
                     .when(measured_fps.is_none(), |d| {
                         d.child(self.effect_health(true))
