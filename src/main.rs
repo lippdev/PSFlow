@@ -1595,14 +1595,20 @@ impl Portal {
             .on_key_down(cx.listener(move |p, event: &KeyDownEvent, w, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    p.chrome.input(false);
-                    p.act(act, w, cx);
+                    if !event.is_held {
+                        p.chrome.input(false);
+                        p.act(act, w, cx);
+                    }
                 }
             }))
             .cursor_pointer()
             .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
-                p.chrome.input(!event.is_keyboard());
-                p.act(act, w, cx);
+                // Keyboard actions dispatch on key-down. GPUI also synthesizes a click
+                // on key-up, which may reach the newly restored focus after selection.
+                if !event.is_keyboard() {
+                    p.chrome.input(true);
+                    p.act(act, w, cx);
+                }
             }))
     }
     fn dialog(&self, cx: &Context<Self>) -> AnyElement {
