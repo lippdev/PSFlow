@@ -146,8 +146,9 @@ fn media_symbol(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn()> {
 }
 
 pub(super) fn pip_tick() -> Option<PipTick> {
-    media_symbol(c"portal_tick_rect")
-        .map(|symbol| unsafe { std::mem::transmute::<unsafe extern "system" fn(), PipTick>(symbol) })
+    media_symbol(c"portal_tick_rect").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), PipTick>(symbol)
+    })
 }
 
 pub(super) fn playback_pause() -> Option<PlaybackPause> {
