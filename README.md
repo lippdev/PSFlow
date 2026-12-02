@@ -28,6 +28,8 @@ Para incluir o motor e os pacotes NVIDIA e Intel instalados nessa pasta no pacot
 
 **F10** abre os Ajustes rápidos pelo teclado; **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor, depois o painel. Ao fixar o painel com Next Boost ativo, ele continua sobreposto e não redimensiona a janela capturada.
 
+Com uma ponte atualizada, **Espaço** ou **Pausar** alterna o estado de reprodução. O quadro fica visível enquanto o motor está pausado. Com uma ponte sem o export `portal_pause` ou durante a captura Next Boost, o controle fica indisponível.
+
 Com uma ponte de vídeo compatível, **F9** volta ao painel com o vídeo em PiP. PiP fica indisponível enquanto o Next Boost está ativo ou iniciando, sem interromper o gerador. Para ativar Next Boost a partir do PiP, escolha **Expandir** e ative o gerador nos ajustes do player.
 
 Com o motor Next Boost compatível, os ajustes de captura também incluem **Proteção do HUD** e **Fila · menor atraso**. Ambos são opcionais e começam desligados. O painel diferencia pedido, confirmação pelo motor e fallback. Veja [como comparar o Frame Gen externo](docs/frame-gen-next-boost.md).

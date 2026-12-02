@@ -26,4 +26,6 @@ Quando definida, a variável `PSFLOW_PROFILE_DIR` direciona o perfil e as prefer
 
 O modo de vídeo usa a pasta indicada para log, ajustes e perfil, sem iniciar descoberta de consoles. F9 abre PiP quando Next Boost está desligado. Você pode navegar pelo painel, cancelar ou confirmar um reset e verificar `quality.json` e `bitrate.txt` no diretório descartável. O limite de banda só vale na próxima conexão; sem um PS5, verifique o valor salvo, não o tráfego.
 
+Com a ponte atualizada, pressione **Espaço** para pausar. Confira a indicação **Pausado** e aguarde duas amostras de `session-sample` com o mesmo contador de quadros. Pressione **Espaço** novamente e confira que o contador volta a avançar no mesmo `videoHwnd`.
+
 Para testar a confirmação de desvinculação sem console, use uma **nova** pasta `$qa`. Antes de abrir o app, crie `test-video` dentro dela e grave um arquivo de texto sintético chamado `console.dat` nesse diretório. Na linha do `Start-Process`, use um nome de vídeo inexistente dentro de `$qa` em vez de `qa-motion.mp4`. Isso abre o painel sem uma sessão ativa. Em **Configurações**, cancelar preserva o arquivo; confirmar remove só o `console.dat` descartável. Não use **Conectar**, **Acordar** ou **Vincular** com a fixture, e não copie um perfil real para o teste.
