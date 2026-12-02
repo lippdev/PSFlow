@@ -222,7 +222,10 @@ impl Element for MenuAnchor {
         if self.keep_all_visible {
             let viewport = window.viewport_size();
             let margin = px(8.);
-            let height = self.minimum.height.min((viewport.height - margin * 2.).max(px(0.)));
+            let height = self
+                .minimum
+                .height
+                .min((viewport.height - margin * 2.).max(px(0.)));
             let below = trigger.bottom() + margin;
             let above = trigger.top() - margin - height;
             let opens_above = below + height > viewport.height
@@ -286,8 +289,16 @@ impl DrawerMotion {
             self.progress = Tween::at(target, now);
         } else if self.progress.target != target {
             let from = self.progress.value(now, self.duration);
-            self.duration = if open { DRAWER } else { Duration::from_millis(170) };
-            self.progress = Tween { from, target, since: now };
+            self.duration = if open {
+                DRAWER
+            } else {
+                Duration::from_millis(170)
+            };
+            self.progress = Tween {
+                from,
+                target,
+                since: now,
+            };
         }
     }
 

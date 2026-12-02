@@ -203,11 +203,22 @@ impl Portal {
             _ => None,
         };
         let root = std::env::var_os("PSFLOW_PROFILE_DIR").map_or_else(
-            || PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
-                .join(if preview.is_some() { "VeloraNR-test-video" } else { "PortalPS5" }),
+            || {
+                PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(
+                    if preview.is_some() {
+                        "VeloraNR-test-video"
+                    } else {
+                        "PortalPS5"
+                    },
+                )
+            },
             |path| {
                 let root = PathBuf::from(path);
-                if preview.is_some() { root.join("test-video") } else { root }
+                if preview.is_some() {
+                    root.join("test-video")
+                } else {
+                    root
+                }
             },
         );
         let mut notice = std::fs::create_dir_all(&root)
@@ -534,7 +545,8 @@ impl Portal {
 
     fn set_quick_open(&mut self, open: bool, animate: bool) {
         self.quick_open = open;
-        self.quick_motion.set_open(open, animate, std::time::Instant::now());
+        self.quick_motion
+            .set_open(open, animate, std::time::Instant::now());
     }
 
     fn open_local_video(&self, cx: &mut Context<Self>) {
@@ -559,7 +571,10 @@ impl Portal {
                     return;
                 }
                 let result = std::env::current_exe().and_then(|exe| {
-                    std::process::Command::new(exe).arg("--test-video").arg(path).spawn()
+                    std::process::Command::new(exe)
+                        .arg("--test-video")
+                        .arg(path)
+                        .spawn()
                 });
                 if let Err(error) = result {
                     portal.notice = format!("Falha ao iniciar o teste de vídeo: {error}");
@@ -673,7 +688,10 @@ impl Portal {
             }
             Action::CloseQuick => {
                 self.pinned = false;
-                self.set_quick_open(false, self.chrome.pointer_input() && chrome::animations_enabled());
+                self.set_quick_open(
+                    false,
+                    self.chrome.pointer_input() && chrome::animations_enabled(),
+                );
                 self.quick_focus_pending = false;
                 if let Ok(handle) = HasWindowHandle::window_handle(&*w)
                     && let RawWindowHandle::Win32(main) = handle.as_raw()
@@ -1259,7 +1277,8 @@ impl Portal {
                     return false;
                 };
                 menu.cursor = cursor;
-                menu.scroll.scroll_to_item(cursor + usize::from(menu.spec == chrome::MenuSpec::Bitrate));
+                menu.scroll
+                    .scroll_to_item(cursor + usize::from(menu.spec == chrome::MenuSpec::Bitrate));
             }
         }
         cx.stop_propagation();
@@ -1866,7 +1885,10 @@ mod dashboard;
 impl Render for Portal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if Window::window_handle(window) != self.main_window.into() {
-            if self.quick_open && !self.menu_in(window) && !self.quick_focus.contains_focused(window, cx) {
+            if self.quick_open
+                && !self.menu_in(window)
+                && !self.quick_focus.contains_focused(window, cx)
+            {
                 self.quick_focus.focus(window);
             }
             let width = self.quick_motion.width(std::time::Instant::now());
@@ -1881,10 +1903,7 @@ impl Render for Portal {
                 .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
-                .when(
-                    drawer_visible,
-                    |d| d.child(self.quick_panel(cx)),
-                )
+                .when(drawer_visible, |d| d.child(self.quick_panel(cx)))
                 .when(
                     !drawer_visible
                         && (!self.feedback_text.is_empty()
@@ -1950,8 +1969,16 @@ impl Render for Portal {
         let height = f32::from(window.viewport_size().height);
         let compact = width <= 1140.;
         let split = width >= 820.;
-        let sidebar_width = if compact { COMPACT_SIDEBAR } else { DESKTOP_SIDEBAR };
-        let inset = if compact { 32. } else { (width * 0.042).clamp(24., 56.) };
+        let sidebar_width = if compact {
+            COMPACT_SIDEBAR
+        } else {
+            DESKTOP_SIDEBAR
+        };
+        let inset = if compact {
+            32.
+        } else {
+            (width * 0.042).clamp(24., 56.)
+        };
         let workspace_width = width - if player { 0. } else { sidebar_width };
         let gutter = inset + ((workspace_width - 1040.) / 2.).max(0.);
         let mut col = div()
@@ -2081,7 +2108,9 @@ impl Render for Portal {
                         )),
                 ));
             }
-            Page::Quality | Page::Dlss | Page::FrameGen if !self.quality_query.trim().is_empty() => {
+            Page::Quality | Page::Dlss | Page::FrameGen
+                if !self.quality_query.trim().is_empty() =>
+            {
                 col = col.child(self.search_results(page, cx))
             }
             Page::Quality => col = col.child(self.filters_page(split, cx)),
