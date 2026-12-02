@@ -14,3 +14,5 @@ PSFlow é um trabalho derivado de [Veyra-NRVideo](https://github.com/Likely7/Vey
 A marca, o ícone de aplicativo e a composição em ASCII vêm do protótipo aprovado do PSFlow. A imagem ASCII incorporada conserva os caracteres, os tons e a inclinação da figura do protótipo.
 
 Os ícones da interface vêm de Lucide e estão cobertos por [LICENSE-Lucide](../assets/LICENSE-Lucide.txt). O app incorpora instâncias estáticas das fontes Bricolage Grotesque e Source Sans 3, derivadas dos arquivos da prévia. Consulte [OFL Bricolage Grotesque](../assets/OFL-BricolageGrotesque.txt) e [OFL Source Sans 3](../assets/OFL-SourceSans3.txt).
+
+As instâncias vêm dos arquivos Latin `wght-normal.woff2` de `@fontsource-variable/bricolage-grotesque@5.3.0` e `@fontsource-variable/source-sans-3@5.3.1`. A família interna `PSFlow Bricolage` usa o desenho de 14 pt e a largura 100 da fonte da prévia. As instâncias novas e as Bricolage reexportadas gravam a família comum nos nomes legados e tipográficos e o peso de cada instância em `OS/2`. A remoção de `STAT` nessas instâncias evita que o nome do eixo óptico fixo participe do agrupamento de famílias pelo DirectWrite.

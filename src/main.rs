@@ -8,6 +8,9 @@ mod player;
 mod preferences;
 mod quality;
 mod setup;
+mod typography;
+
+use typography::TrackedText;
 
 const BACKGROUND: u32 = 0x0e0f11;
 const PANEL: u32 = 0x18191d;
@@ -1575,12 +1578,9 @@ impl Portal {
             } else {
                 CONTROL_BORDER
             }))
-            .text_size(px(13.5))
-            .font_weight(if base == ACCENT {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
+            .text_size(px(15.))
+            .line_height(relative(1.15))
+            .font_weight(FontWeight(620.))
             .text_color(rgb(if base == ACCENT { ACCENT_INK } else { TEXT }))
             .bg(rgb(base))
             .hover(move |style| style.bg(rgb(hover)))
@@ -1997,7 +1997,9 @@ impl Render for Portal {
                 .id("quick-window")
                 .track_focus(&self.quick_focus)
                 .size_full()
-                .font_family(BODY_FONT)
+                .font(typography::body_font())
+                .text_size(px(16.))
+                .line_height(relative(1.5))
                 .bg(rgb(PANEL))
                 .relative()
                 .overflow_hidden()
@@ -2165,7 +2167,7 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .child(self.console_card(compact, height <= 740., cx))
+                        .child(self.console_card(width, compact, height <= 740., cx))
                         .child(self.streaming_card(split, compact, cx))
                         .child(self.overview_footer(cx)),
                 );
@@ -2188,7 +2190,7 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(compact, height <= 740., cx))
+                        .child(self.console_card(width, compact, height <= 740., cx))
                         .child(self.streaming_card(split, compact, cx))
                         .child(self.overview_footer(cx));
                 }
@@ -2227,7 +2229,9 @@ impl Render for Portal {
             .size_full()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
-            .font_family(BODY_FONT)
+            .font(typography::body_font())
+            .text_size(px(16.))
+            .line_height(relative(1.5))
             .child(
                 div()
                     .size_full()
@@ -2263,7 +2267,15 @@ fn main() {
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-700.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-520.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-560.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-620.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-650.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-660.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-680.ttf")),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-700.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-740.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-780.ttf")),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-800.ttf")),
             ])
             .expect("carregar fontes do PSFlow");

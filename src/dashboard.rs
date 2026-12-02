@@ -1,6 +1,22 @@
 use super::*;
 use std::borrow::Cow;
 
+fn numeric_font(cx: &App) -> &'static str {
+    static FAMILY: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    FAMILY.get_or_init(|| {
+        if cx
+            .text_system()
+            .all_font_names()
+            .iter()
+            .any(|name| name == "Cascadia Mono")
+        {
+            "Cascadia Mono"
+        } else {
+            "Consolas"
+        }
+    })
+}
+
 const NR_PRIMARY: &[&str] = &["nrLayers[0].sizePolicy", "nrLayers[0].model.intensity"];
 const NESTED_NAV_HEIGHT: f32 = 36.;
 const NESTED_NAV_GAP: f32 = 4.;
@@ -80,6 +96,14 @@ impl Portal {
         reset: Option<ResetScope>,
         cx: &Context<Self>,
     ) -> Div {
+        let overview = title == "Remote Play.";
+        let title_size = if overview && width <= 1140. {
+            39.
+        } else if overview {
+            (width * 0.036).clamp(39., 49.)
+        } else {
+            (width * 0.032).clamp(32., 42.)
+        };
         let heading = div()
             .min_w_0()
             .when(searchable || reset.is_some(), |d| {
@@ -88,29 +112,17 @@ impl Portal {
             .child(
                 div()
                     .font_family(DISPLAY_FONT)
-                    .text_size(px(if title == "Remote Play." {
-                        if width <= 1140. {
-                            39.
-                        } else {
-                            (width * 0.036).clamp(39., 49.)
-                        }
-                    } else {
-                        (width * 0.032).clamp(32., 42.)
-                    }))
-                    .line_height(px(if title == "Remote Play." && width > 1140. {
-                        55.
-                    } else {
-                        44.
-                    }))
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(title),
+                    .text_size(px(title_size))
+                    .line_height(relative(1.12))
+                    .font_weight(FontWeight(780.))
+                    .child(TrackedText::new(title, -0.045)),
             )
             .child(
                 div()
-                    .mt(px(6.))
-                    .max_w(px(if title == "Remote Play." { 445. } else { 420. }))
-                    .text_size(px(16.))
-                    .line_height(px(24.))
+                    .mt_2()
+                    .max_w(px(if overview { 445. } else { 420. }))
+                    .text_size(px(if overview { 16. } else { 15.5 }))
+                    .line_height(relative(1.5))
                     .text_color(rgb(MUTED))
                     .child(subtitle),
             );
@@ -477,10 +489,12 @@ impl Portal {
                 d.hover(|d| d.bg(rgb(BUTTON_HOVER))).cursor_pointer()
             })
             .text_size(px(if bitrate { 14.5 } else { 13.5 }))
-            .font_weight(if checked {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
+            .line_height(relative(1.5))
+            .font_weight(match (bitrate, checked) {
+                (true, true) => FontWeight(680.),
+                (true, false) => FontWeight::NORMAL,
+                (false, true) => FontWeight::SEMIBOLD,
+                (false, false) => FontWeight::MEDIUM,
             })
             .child(div().min_w_0().child(label.into()))
             .when(checked, |d| d.child(icon("Check.svg", TEXT)))
@@ -783,8 +797,9 @@ impl Portal {
                             .min_w_0()
                             .font_family(DISPLAY_FONT)
                             .text_size(px(20.))
+                            .line_height(relative(1.12))
                             .font_weight(FontWeight::BOLD)
-                            .child("Ajustes rápidos"),
+                            .child(TrackedText::new("Ajustes rápidos", -0.025)),
                     )
                     .child(
                         Self::button_base(9115, Action::PinQuick, cx)
@@ -1429,16 +1444,17 @@ impl Portal {
             .min_w_0()
             .child(
                 div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(15.5))
+                    .line_height(relative(1.28))
+                    .font_weight(FontWeight(650.))
                     .child(title),
             )
             .when(!detail.is_empty(), |d| {
                 d.child(
                     div()
-                        .mt(px(2.))
+                        .mt_1()
                         .text_size(px(14.))
-                        .line_height(px(20.))
+                        .line_height(relative(1.35))
                         .text_color(rgb(MUTED))
                         .child(detail),
                 )
@@ -1654,8 +1670,8 @@ impl Portal {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(13.))
-                    .font_family("Consolas")
+                    .text_size(px(13.5))
+                    .font_family(numeric_font(cx))
                     .text_color(rgb(MUTED))
                     .child(value.to_string().replace('.', ",")),
             )
@@ -1678,8 +1694,9 @@ impl Portal {
             .px(px(12.))
             .py(px(8.))
             .rounded_md()
-            .text_size(px(14.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(15.))
+            .line_height(relative(1.15))
+            .font_weight(FontWeight(620.))
             .hover(|d| d.bg(rgb(BUTTON)))
     }
 
@@ -1700,12 +1717,12 @@ impl Portal {
             } else {
                 rgba(0x00000000)
             })
-            .text_size(px(13.5))
+            .text_size(px(14.5))
             .text_color(rgb(if active { TEXT } else { MUTED }))
             .font_weight(if active {
-                FontWeight::SEMIBOLD
+                FontWeight(660.)
             } else {
-                FontWeight::MEDIUM
+                FontWeight(560.)
             })
             .child(label.into())
     }
@@ -1727,17 +1744,17 @@ impl Portal {
                         div()
                             .font_family(DISPLAY_FONT)
                             .text_size(px(20.))
-                            .line_height(px(24.))
+                            .line_height(relative(1.12))
                             .font_weight(FontWeight::BOLD)
-                            .child(title),
+                            .child(TrackedText::new(title, -0.025)),
                     )
                     .when_some(master, |d, control| d.child(control)),
             )
             .child(
                 div()
                     .mt_2()
-                    .text_size(px(13.5))
-                    .line_height(px(20.))
+                    .text_size(px(14.5))
+                    .line_height(relative(1.5))
                     .text_color(rgb(MUTED))
                     .child(description),
             )
@@ -2058,9 +2075,11 @@ impl Portal {
             .rounded_lg()
             .text_size(px(if nested { 14.5 } else { 15. }))
             .font_weight(if active {
-                FontWeight::SEMIBOLD
+                FontWeight(650.)
+            } else if nested {
+                FontWeight(520.)
             } else {
-                FontWeight::MEDIUM
+                FontWeight(560.)
             })
             .text_color(rgb(if active { TEXT } else { 0xd0d1d7 }))
             .when(active, |d| d.bg(rgb(active_bg)))
@@ -2203,15 +2222,20 @@ impl Portal {
                 Action::Page(Page::Session),
                 cx,
             ))
-            .child(Self::nav_item(
-                40_001,
-                "Qualidade de imagem",
-                false,
-                false,
-                None,
-                Action::Page(Page::Quality),
-                cx,
-            ))
+            .child(
+                Self::nav_item(
+                    40_001,
+                    "Qualidade de imagem",
+                    false,
+                    false,
+                    None,
+                    Action::Page(Page::Quality),
+                    cx,
+                )
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(MUTED)),
+            )
             .child(nested)
             .child(Self::nav_item(
                 40_002,
@@ -2271,14 +2295,14 @@ impl Portal {
                                     .font_family(DISPLAY_FONT)
                                     .text_size(px(22.))
                                     .line_height(px(22.))
-                                    .font_weight(FontWeight::EXTRA_BOLD)
-                                    .child("PSFlow"),
+                                    .font_weight(FontWeight(780.))
+                                    .child(TrackedText::new("PSFlow", -0.04)),
                             )
                             .child(
                                 div()
                                     .mt_1()
                                     .text_size(px(13.))
-                                    .line_height(px(16.))
+                                    .line_height(relative(1.2))
                                     .text_color(rgb(MUTED))
                                     .child("Remote Play · PS5"),
                             ),
@@ -2338,12 +2362,22 @@ impl Portal {
             .gap_2()
             .h(px(24.))
             .text_size(px(14.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(if label == "Não vinculado" {
+                FontWeight(520.)
+            } else {
+                FontWeight::SEMIBOLD
+            })
             .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
             .child(label)
     }
 
-    pub(super) fn console_card(&self, compact: bool, short: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn console_card(
+        &self,
+        width: f32,
+        compact: bool,
+        short: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let paired = self.profile.is_file();
         let live = matches!(self.status, 1..=3);
         let (status, color) = self.connection_status();
@@ -2423,10 +2457,10 @@ impl Portal {
                         div()
                             .my_2()
                             .font_family(DISPLAY_FONT)
-                            .text_size(px(if compact { 28. } else { 38. }))
-                            .line_height(px(if compact { 34. } else { 43. }))
-                            .font_weight(FontWeight::BOLD)
-                            .child("PlayStation 5"),
+                            .text_size(px((width * 0.028).clamp(28., 38.)))
+                            .line_height(relative(1.12))
+                            .font_weight(FontWeight(740.))
+                            .child(TrackedText::new("PlayStation 5", -0.035)),
                     )
                     .child(
                         div()
