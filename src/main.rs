@@ -944,7 +944,6 @@ impl Portal {
                 self.pip_rect = None;
             }
             Action::Bitrate(requested) => {
-                self.bitrate_focus.focus(w);
                 match std::fs::write(&self.bitrate_file, requested.to_string()) {
                     Ok(()) => {
                         self.bitrate = requested;
@@ -1185,7 +1184,7 @@ impl Portal {
                 } => ((self.values[field] - first) as usize).min(count - 1),
             };
             let scroll = ScrollHandle::new();
-            scroll.scroll_to_item(cursor);
+            scroll.scroll_to_item(cursor + usize::from(spec == chrome::MenuSpec::Bitrate));
             let fallback = if Window::window_handle(window) == self.main_window.into() {
                 &self.focus
             } else {
@@ -1260,7 +1259,7 @@ impl Portal {
                     return false;
                 };
                 menu.cursor = cursor;
-                menu.scroll.scroll_to_item(cursor);
+                menu.scroll.scroll_to_item(cursor + usize::from(menu.spec == chrome::MenuSpec::Bitrate));
             }
         }
         cx.stop_propagation();

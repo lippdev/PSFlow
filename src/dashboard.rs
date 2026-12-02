@@ -76,7 +76,7 @@ impl Portal {
             .child(
                 div()
                     .mt(px(6.))
-                    .max_w(px(510.))
+                    .max_w(px(if title == "Remote Play." { 460. } else { 510. }))
                     .text_size(px(16.))
                     .line_height(px(24.))
                     .text_color(rgb(MUTED))
@@ -318,7 +318,7 @@ impl Portal {
             .flex_col()
             .rounded_lg()
             .border_1()
-            .border_color(rgb(CONTROL_BORDER))
+            .border_color(rgb(if bitrate { 0x565966 } else { CONTROL_BORDER }))
             .bg(rgb(PANEL))
             .p(px(if bitrate { 8. } else { 4. }))
             .gap(px(if bitrate { 4. } else { 0. }))
@@ -536,24 +536,22 @@ impl Portal {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(DISPLAY_FONT)
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::BOLD)
                             .child("Ajustes rápidos"),
                     )
                     .child(
-                        Self::button(
-                            9115,
-                            if self.pinned { "Soltar" } else { "Fixar" },
-                            Action::PinQuick,
-                            cx,
-                        )
+                        Self::button_base(9115, Action::PinQuick, cx)
+                        .child(icon("Pin.svg", if self.pinned { ACCENT_INK } else { TEXT }))
                         .min_h(px(30.))
                         .px_2()
                         .text_size(px(12.))
                         .when(self.pinned, |d| d.bg(rgb(TEXT)).text_color(rgb(BACKGROUND))),
                     )
                     .child(
-                        Self::button(9102, "×", Action::CloseQuick, cx)
+                        Self::button_base(9102, Action::CloseQuick, cx)
+                            .child(icon("X.svg", TEXT))
                             .size(px(30.))
                             .min_h(px(30.))
                             .px_0()
@@ -1400,14 +1398,20 @@ impl Portal {
         action: Action,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        Self::quiet_button_base(id, action, cx).child(label)
+    }
+
+    fn quiet_button_base(id: usize, action: Action, cx: &Context<Self>) -> Stateful<Div> {
         Self::action_target(id, action, cx)
-            .px(px(4.))
-            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(12.))
+            .py(px(8.))
             .rounded_md()
-            .text_size(px(13.))
-            .text_color(rgb(MUTED))
-            .hover(|d| d.text_color(rgb(TEXT)))
-            .child(label)
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|d| d.bg(rgb(BUTTON)))
     }
 
     fn tab(
@@ -1833,8 +1837,8 @@ impl Portal {
         .count();
         let mut nested = div()
             .relative()
-            .ml(px(22.))
-            .pl(px(15.))
+            .ml(px(16.))
+            .pl(px(12.))
             .my(px(5.))
             .border_l_1()
             .border_color(rgb(0x36373c))
@@ -1901,19 +1905,17 @@ impl Portal {
         }
         let marker = self.chrome.nav_marker(1, match page {
             Page::Session => Some(10.),
-            Page::Quality | Page::Dlss | Page::FrameGen => Some(94. + (page as usize - Page::Quality as usize) as f32 * (NESTED_NAV_HEIGHT + NESTED_NAV_GAP)),
-            Page::Network | Page::About => Some(218.),
+            Page::Quality | Page::Dlss | Page::FrameGen => Some(90. + (page as usize - Page::Quality as usize) as f32 * (NESTED_NAV_HEIGHT + NESTED_NAV_GAP)),
+            Page::Network | Page::About => Some(215.),
             _ => None,
         });
         let nav = div()
             .relative()
-            .when_some(marker, |d, top| d.child(div().absolute()
-                .left_0().top(top).w(px(2.)).h(px(20.)).rounded_full().bg(rgb(TEXT))))
             .flex()
             .flex_col()
             .gap_1()
             .mx_3()
-            .mt(px(10.))
+            .mt(px(20.))
             .child(Self::nav_item(
                 40_000,
                 "Visão geral",
@@ -1941,7 +1943,9 @@ impl Portal {
                 Some("Settings2.svg"),
                 Action::Page(Page::Network),
                 cx,
-            ));
+            ))
+            .when_some(marker, |d, top| d.child(div().absolute()
+                .left_0().top(top).w(px(2.)).h(px(20.)).rounded_full().bg(rgb(TEXT))));
         let mut rail = div()
             .w(px(if compact { COMPACT_SIDEBAR } else { DESKTOP_SIDEBAR }))
             .h_full()
@@ -1955,8 +1959,9 @@ impl Portal {
                 Self::action_target(40_003, Action::Page(Page::Session), cx)
                     .mx(px(if compact { 12. } else { 16. }))
                     .px_3()
-                    .mt(px(if compact { 16. } else { 24. }))
-                    .pb_6()
+                    .mt_6()
+                    .pt_1()
+                    .pb(px(28.))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -2002,20 +2007,7 @@ impl Portal {
                 .border_t_1()
                 .border_color(rgb(BORDER))
                 .child(
-                    div()
-                        .flex()
-                        .gap(px(9.))
-                        .items_center()
-                        .px(px(11.))
-                        .h(px(38.))
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .bg(rgb(0x191a1e))
-                        .text_size(px(12.5))
-                        .text_color(rgb(MUTED))
-                        .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-                        .child(status),
+                    Self::inline_status(status, color).px_2(),
                 )
                 .child(
                     div()
@@ -2029,6 +2021,18 @@ impl Portal {
                         .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                 ),
         )
+    }
+
+    fn inline_status(label: &'static str, color: u32) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(24.))
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+            .child(label)
     }
 
     pub(super) fn console_card(&self, compact: bool, short: bool, cx: &Context<Self>) -> Div {
@@ -2063,13 +2067,13 @@ impl Portal {
             .flex()
             .items_center()
             .gap(px(if compact { 24. } else { 32. }))
-            .min_h(px(if short { 188. } else if compact { 196. } else { 236. }))
+            .min_h(px(if short || compact { 240. } else { 272. }))
             .py(px(if compact || short { 16. } else { 24. }))
             .border_y_1()
             .border_color(rgb(BORDER))
             .child(div()
                 .flex_1().min_w_0()
-                .child(Self::player_pill(status, Some(color)))
+                .child(Self::inline_status(status, color))
                 .child(div().my_2().font_family(DISPLAY_FONT).text_size(px(if compact { 28. } else { 38. }))
                     .line_height(px(if compact { 34. } else { 43. }))
                     .font_weight(FontWeight::BOLD).child("PlayStation 5"))
@@ -2077,7 +2081,7 @@ impl Portal {
                     .text_color(rgb(MUTED)).child(detail))
                 .child(actions))
             .child(div().w(if compact { relative(0.39) } else { relative(0.44) })
-                .h(px(if compact || short { 162. } else { 192. }))
+                .h(px(if compact || short { 190. } else { 205. }))
                 .flex().justify_center()
                 .child(img(CONSOLE_ART.with(Clone::clone)).size_full().object_fit(ObjectFit::Contain)))
     }
@@ -2087,9 +2091,8 @@ impl Portal {
         div().flex().flex_wrap().items_center().gap_2().justify_between()
             .pt_4().border_t_1().border_color(rgb(BORDER))
             .child(div().flex().flex_wrap().gap_3()
-                .child(Self::quiet_button(8012, "Buscar na rede", Action::ScanNetwork, cx))
-                .when(!live, |d| d.child(Self::quiet_button(
-                    8013, "Testar vídeo local", Action::LocalVideo, cx))))
+                .child(Self::quiet_button_base(8012, Action::ScanNetwork, cx).child(icon("Search.svg", MUTED)).child("Buscar na rede"))
+                .when(!live, |d| d.child(Self::quiet_button_base(8013, Action::LocalVideo, cx).child(icon("Film.svg", MUTED)).child("Testar vídeo local"))))
             .when(!live, |d| d.child(Self::quiet_button(
                 8014, if self.profile.is_file() { "Vincular outro console" } else { "Adicionar console" },
                 Action::Page(Page::Pair), cx)))
@@ -2139,10 +2142,9 @@ impl Portal {
                         .items_center()
                         .gap(px(10.))
                         .child(
-                            Self::quiet_button(43_100 + i, "›", Action::Page(dest), cx)
-                                .w(px(30.))
-                                .text_center()
-                                .text_size(px(18.)),
+                            Self::quiet_button_base(43_100 + i, Action::Page(dest), cx)
+                                .p_2()
+                                .child(icon("ChevronRight.svg", MUTED)),
                         )
                         .child(self.master(key, cx)),
                 ),
