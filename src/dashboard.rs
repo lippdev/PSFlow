@@ -2626,17 +2626,19 @@ impl Portal {
             .flex_col()
             .items_start()
             .child(self.discovery_list(cx).w_full())
-            .child(div().mt_4().child(
-                Self::button(
-                    36_003,
-                    "+ Adicionar por IP",
-                    Action::PairStep(PairStep::Address),
-                    cx,
-                )
-                .min_h(px(32.))
-                .bg(rgb(BACKGROUND))
-                .border_color(rgb(BORDER)),
-            ));
+            .child(
+                div().mt_4().child(
+                    Self::button(
+                        36_003,
+                        "+ Adicionar por IP",
+                        Action::PairStep(PairStep::Address),
+                        cx,
+                    )
+                    .min_h(px(32.))
+                    .bg(rgb(BACKGROUND))
+                    .border_color(rgb(BORDER)),
+                ),
+            );
         div()
             .flex()
             .flex_col()
