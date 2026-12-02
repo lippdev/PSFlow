@@ -143,9 +143,35 @@ impl MenuSpec {
 pub(super) struct Menu {
     pub(super) spec: MenuSpec,
     pub(super) cursor: usize,
+    pub(super) highlight: MenuHighlight,
     pub(super) trigger: gpui::FocusHandle,
     pub(super) window: AnyWindowHandle,
     pub(super) scroll: ScrollHandle,
+}
+
+pub(super) struct MenuHighlight(Tween);
+
+impl MenuHighlight {
+    pub(super) fn new(index: usize) -> Self {
+        Self(Tween::at(index as f32, Instant::now()))
+    }
+
+    pub(super) fn set(&mut self, index: usize, animate: bool) {
+        let now = Instant::now();
+        if animate {
+            self.0.retarget(index as f32, now, TOGGLE);
+        } else {
+            self.0 = Tween::at(index as f32, now);
+        }
+    }
+
+    pub(super) fn position(&self) -> f32 {
+        self.0.value(Instant::now(), TOGGLE)
+    }
+
+    pub(super) fn active(&self, now: Instant) -> bool {
+        self.0.active(now, TOGGLE)
+    }
 }
 
 pub(super) fn menu_cursor(index: usize, len: usize, key: &str) -> Option<usize> {

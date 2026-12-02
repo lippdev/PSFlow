@@ -370,6 +370,7 @@ impl Portal {
             .p(px(if bitrate { 8. } else { 4. }))
             .gap(px(if bitrate { 4. } else { 0. }))
             .opacity(progress)
+            .relative()
             .shadow_lg()
             .when(interactive, |menu| {
                 menu.occlude().on_mouse_down_out(cx.listener(
@@ -397,13 +398,20 @@ impl Portal {
                         }),
                 )
             })
+            .when(bitrate, |menu| {
+                menu.child(div().absolute()
+                    .left(px(8.)).right(px(8.))
+                    .top(px(34. + 35. * open.highlight.position()))
+                    .h(px(31.)).rounded_md().bg(rgba(0xffffff17)))
+            })
             .children(options.into_iter().enumerate().map(|(i, label)| {
                 Self::menu_item(
                     i,
                     label,
                     selected == i,
-                    interactive && open.cursor == i,
+                    interactive && open.cursor == i && (!bitrate || !self.chrome.pointer_input()),
                     interactive,
+                    bitrate,
                     self.menu_action(spec, i),
                     cx,
                 )
@@ -439,13 +447,14 @@ impl Portal {
         checked: bool,
         focused: bool,
         interactive: bool,
+        bitrate: bool,
         action: Action,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         div()
             .id(("menu-option", id))
             .min_h(px(24.))
-            .px_3()
+            .px(px(if bitrate { 8. } else { 12. }))
             .flex()
             .items_center()
             .justify_between()
@@ -457,11 +466,11 @@ impl Portal {
                 transparent_black()
             })
             .rounded_md()
-            .when(checked, |d| d.bg(rgb(0x38393d)))
+            .when(checked, |d| d.bg(rgba(0xffffff24)))
             .when(interactive, |d| {
                 d.hover(|d| d.bg(rgb(BUTTON_HOVER))).cursor_pointer()
             })
-            .text_size(px(13.5))
+            .text_size(px(if bitrate { 14.5 } else { 13.5 }))
             .font_weight(if checked {
                 FontWeight::SEMIBOLD
             } else {
@@ -469,6 +478,14 @@ impl Portal {
             })
             .child(div().min_w_0().child(label.into()))
             .when(checked, |d| d.child(icon("Check.svg", TEXT)))
+            .when(interactive && bitrate, |row| {
+                row.on_hover(cx.listener(move |p, hovered: &bool, _, cx| {
+                    if *hovered && let Some(menu) = p.menu.as_mut() {
+                        menu.highlight.set(id, chrome::animations_enabled());
+                        cx.notify();
+                    }
+                }))
+            })
             .when(interactive, |row| {
                 row.on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
                     p.chrome.input(!event.is_keyboard());
@@ -634,7 +651,7 @@ impl Portal {
                                 "Ajustes rápidos · F10",
                                 "Settings2.svg",
                                 Action::OpenQuick,
-                            ))
+                            ).track_focus(&self.quick_trigger_focus))
                             .child(button(
                                 91_022,
                                 "PiP · F9",
@@ -772,6 +789,7 @@ impl Portal {
                     )
                     .child(
                         Self::button_base(9102, Action::CloseQuick, cx)
+                            .track_focus(&self.quick_close_focus)
                             .child(icon("X.svg", TEXT))
                             .size(px(30.))
                             .min_h(px(30.))
@@ -2485,7 +2503,9 @@ impl Portal {
             }))
             .when(!quick, |d| d.track_focus(&self.bitrate_focus))
             .focus(|d| d.shadow(chrome::focus_ring()))
-            .min_w(px(126.))
+            .min_w(px(120.))
+            .min_h(px(40.))
+            .px_3()
             .justify_between();
         let selected = BITRATES
             .iter()

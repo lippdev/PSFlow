@@ -155,6 +155,8 @@ struct Portal {
     quick_motion: chrome::ReversibleMotion,
     quick_hwnd: isize,
     quick_focus: FocusHandle,
+    quick_trigger_focus: FocusHandle,
+    quick_close_focus: FocusHandle,
     quick_focus_pending: bool,
     quick_scroll: ScrollHandle,
     pinned: bool,
@@ -520,6 +522,8 @@ impl Portal {
             quick_motion: Default::default(),
             quick_hwnd: 0,
             quick_focus: cx.focus_handle(),
+            quick_trigger_focus: cx.focus_handle().tab_stop(true),
+            quick_close_focus: cx.focus_handle().tab_stop(true),
             quick_focus_pending: false,
             quick_scroll: ScrollHandle::new(),
             pinned: false,
@@ -740,7 +744,11 @@ impl Portal {
                 {
                     player::return_panel_focus(self.quick_hwnd, main.hwnd.get());
                 }
-                self.focus.focus(w);
+                if self.player_rect.is_some() {
+                    self.quick_trigger_focus.focus(w);
+                } else {
+                    self.focus.focus(w);
+                }
             }
             Action::TogglePause => {
                 if self.can_pause()
@@ -1280,6 +1288,7 @@ impl Portal {
             self.menu = Some(chrome::Menu {
                 spec,
                 cursor,
+                highlight: chrome::MenuHighlight::new(cursor),
                 trigger: window.focused(cx).unwrap_or_else(|| fallback.clone()),
                 window: Window::window_handle(window),
                 scroll,
@@ -1349,6 +1358,7 @@ impl Portal {
                     return false;
                 };
                 menu.cursor = cursor;
+                menu.highlight.set(cursor, false);
                 menu.scroll
                     .scroll_to_item(cursor + usize::from(menu.spec == chrome::MenuSpec::Bitrate));
             }
@@ -1956,17 +1966,21 @@ mod dashboard;
 impl Render for Portal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = std::time::Instant::now();
-        if self.popup_motion.active(now) {
-            window.on_next_frame(|window, _| window.refresh());
-        } else {
+        let popup_active = self.popup_motion.active(now);
+        if !popup_active {
             self.closing_menu = None;
         }
+        let highlight_active = self.menu.as_ref().is_some_and(|menu| menu.highlight.active(now));
+        if popup_active || highlight_active {
+            window.on_next_frame(|window, _| window.refresh());
+        }
         if Window::window_handle(window) != self.main_window.into() {
-            if self.quick_open
-                && !self.menu_in(window)
-                && !self.quick_focus.contains_focused(window, cx)
-            {
-                self.quick_focus.focus(window);
+            if self.quick_open && !self.menu_in(window) {
+                if self.quick_focus_pending {
+                    self.quick_close_focus.focus(window);
+                } else if !self.quick_focus.contains_focused(window, cx) {
+                    self.quick_focus.focus(window);
+                }
             }
             let width = self.quick_motion.width(std::time::Instant::now());
             let drawer_visible = self.quick_open || width > 0;
