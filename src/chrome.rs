@@ -265,25 +265,35 @@ impl Element for MenuAnchor {
     }
 }
 
-pub(super) fn sidebar_opacity(reveal: Option<Instant>, now: Instant, enabled: bool) -> (f32, bool) {
-    if let Some(since) = reveal.filter(|_| enabled) {
-        let tween = Tween {
-            from: 0.88,
-            target: 1.,
-            since,
-        };
-        (tween.value(now, DRAWER), tween.active(now, DRAWER))
-    } else {
-        (1., false)
+pub(super) struct DrawerMotion {
+    progress: Tween,
+    duration: Duration,
+}
+
+impl Default for DrawerMotion {
+    fn default() -> Self {
+        Self {
+            progress: Tween::at(0., Instant::now()),
+            duration: DRAWER,
+        }
     }
 }
 
-pub(super) fn sidebar_width(reveal: Option<Instant>, now: Instant) -> i32 {
-    let Some(since) = reveal else {
-        return super::QUICK_WIDTH;
-    };
-    (Tween { from: 1., target: super::QUICK_WIDTH as f32, since }.value(now, DRAWER))
-        .round() as i32
+impl DrawerMotion {
+    pub(super) fn set_open(&mut self, open: bool, animate: bool, now: Instant) {
+        let target = if open { 1. } else { 0. };
+        if !animate {
+            self.progress = Tween::at(target, now);
+        } else if self.progress.target != target {
+            let from = self.progress.value(now, self.duration);
+            self.duration = if open { DRAWER } else { Duration::from_millis(170) };
+            self.progress = Tween { from, target, since: now };
+        }
+    }
+
+    pub(super) fn width(&self, now: Instant) -> i32 {
+        (self.progress.value(now, self.duration) * super::QUICK_WIDTH as f32).round() as i32
+    }
 }
 
 pub(super) struct Motion {
@@ -316,6 +326,10 @@ impl Default for Motion {
 impl Motion {
     pub(super) fn input(&mut self, pointer: bool) {
         self.pointer = pointer;
+    }
+
+    pub(super) fn pointer_input(&self) -> bool {
+        self.pointer
     }
 
     pub(super) fn begin(&mut self, enabled: bool) {
@@ -486,14 +500,23 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_motion_is_visual_only_and_interrupts_immediately() {
+    fn drawer_reverses_from_current_width_and_keyboard_is_immediate() {
         let now = Instant::now();
-        assert_eq!(sidebar_opacity(Some(now), now, true), (0.88, true));
-        let (middle, active) = sidebar_opacity(Some(now), now + DRAWER / 2, true);
-        assert!(active && middle > 0.88 && middle < 1.);
-        assert_eq!(sidebar_opacity(Some(now), now + DRAWER, true), (1., false));
-        assert_eq!(sidebar_opacity(Some(now), now, false), (1., false));
-        assert_eq!(sidebar_opacity(None, now, true), (1., false));
+        let mut drawer = DrawerMotion::default();
+        drawer.set_open(true, true, now);
+        let turn = now + Duration::from_millis(90);
+        let partial = drawer.width(turn);
+        assert!((1..super::super::QUICK_WIDTH).contains(&partial));
+        drawer.set_open(false, true, turn);
+        assert_eq!(drawer.width(turn), partial);
+        let reopen = turn + Duration::from_millis(50);
+        let shrinking = drawer.width(reopen);
+        assert!(shrinking < partial);
+        drawer.set_open(true, true, reopen);
+        assert_eq!(drawer.width(reopen), shrinking);
+        assert_eq!(drawer.width(reopen + DRAWER), super::super::QUICK_WIDTH);
+        drawer.set_open(false, false, reopen);
+        assert_eq!(drawer.width(reopen), 0);
     }
 
     #[test]

@@ -432,7 +432,7 @@ impl Portal {
             .child(value.into())
     }
 
-    pub(super) fn quick_panel(&self, opacity: f32, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn quick_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let pip_blocked = self.next_boost_blocks_pip();
         let measured_fps =
             player::motion_metric(self.next_boost_fg.final_fps, &self.next_boost_fg.status);
@@ -507,9 +507,11 @@ impl Portal {
         };
 
         div()
-            .opacity(opacity)
             .id("quick-settings")
-            .size_full()
+            .absolute()
+            .right_0()
+            .top_0()
+            .h_full()
             .min_w_0()
             .flex_shrink_0()
             .flex()

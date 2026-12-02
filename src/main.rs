@@ -148,7 +148,7 @@ struct Portal {
     report: Option<PathBuf>,
     capture_message: String,
     quick_open: bool,
-    quick_reveal: Option<std::time::Instant>,
+    quick_motion: chrome::DrawerMotion,
     quick_hwnd: isize,
     quick_focus: FocusHandle,
     quick_focus_pending: bool,
@@ -303,17 +303,14 @@ impl Portal {
                                 };
                                 p.previous_x = x;
                                 if open != p.quick_open {
-                                    p.quick_open = open;
-                                    p.quick_reveal = (open && chrome::animations_enabled())
-                                        .then(std::time::Instant::now);
+                                    p.set_quick_open(open, chrome::animations_enabled());
                                     if !open && pip_notice {
                                         p.notice.clear();
                                     }
                                     cx.notify();
                                 }
                             } else {
-                                p.quick_open = false;
-                                p.quick_reveal = None;
+                                p.set_quick_open(false, false);
                                 if p.menu
                                     .as_ref()
                                     .is_some_and(|menu| menu.window != p.main_window.into())
@@ -326,20 +323,22 @@ impl Portal {
                                 p.leave_at = None;
                                 p.previous_x = -1;
                             }
+                            let drawer_width = p.quick_motion.width(std::time::Instant::now());
+                            let drawer_visible = p.quick_open || drawer_width > 0;
                             let panel = (
                                 Rc::clone(&p.media),
                                 playing
-                                    && (p.quick_open
+                                    && (drawer_visible
                                         || !p.feedback_text.is_empty()
                                         || p.next_boost_fg.final_fps.is_some()),
-                                if p.quick_open {
-                                    chrome::sidebar_width(p.quick_reveal, std::time::Instant::now())
+                                if drawer_visible {
+                                    drawer_width.max(1)
                                 } else if p.feedback_text.is_empty() {
                                     100
                                 } else {
                                     QUICK_WIDTH
                                 },
-                                if !p.quick_open { 48 } else { 0 },
+                                if drawer_visible { 0 } else { 48 },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
                             );
                             let sidebar = if playing && p.pinned { QUICK_WIDTH } else { 0 };
@@ -474,7 +473,7 @@ impl Portal {
             report: None,
             capture_message: String::new(),
             quick_open: false,
-            quick_reveal: None,
+            quick_motion: Default::default(),
             quick_hwnd: 0,
             quick_focus: cx.focus_handle(),
             quick_focus_pending: false,
@@ -531,6 +530,11 @@ impl Portal {
             });
         })
         .detach();
+    }
+
+    fn set_quick_open(&mut self, open: bool, animate: bool) {
+        self.quick_open = open;
+        self.quick_motion.set_open(open, animate, std::time::Instant::now());
     }
 
     fn open_local_video(&self, cx: &mut Context<Self>) {
@@ -669,8 +673,7 @@ impl Portal {
             }
             Action::CloseQuick => {
                 self.pinned = false;
-                self.quick_open = false;
-                self.quick_reveal = None;
+                self.set_quick_open(false, self.chrome.pointer_input() && chrome::animations_enabled());
                 self.quick_focus_pending = false;
                 if let Ok(handle) = HasWindowHandle::window_handle(&*w)
                     && let RawWindowHandle::Win32(main) = handle.as_raw()
@@ -688,14 +691,12 @@ impl Portal {
                     session_event("presentation=pip-unavailable reason=missing-export");
                     self.notice = PIP_OLD_BRIDGE.into();
                     self.leave_at = None;
-                    self.quick_open = true;
-                    self.quick_reveal = None;
+                    self.set_quick_open(true, false);
                 } else if self.next_boost_blocks_pip() {
                     session_event("presentation=pip-unavailable reason=next-boost");
                     self.notice = PIP_NEXT_BOOST.into();
                     self.leave_at = None;
-                    self.quick_open = true;
-                    self.quick_reveal = None;
+                    self.set_quick_open(true, false);
                 } else {
                     let size = w.viewport_size();
                     let rect = PipRect::for_client(
@@ -712,7 +713,7 @@ impl Portal {
                         self.page = Page::Session;
                         self.notice.clear();
                         self.pinned = false;
-                        self.quick_open = false;
+                        self.set_quick_open(false, false);
                         self.focus.focus(w);
                         session_event("presentation=pip");
                     } else {
@@ -728,8 +729,7 @@ impl Portal {
                     session_event("presentation=player");
                 }
                 w.toggle_fullscreen();
-                self.quick_open = self.pinned;
-                self.quick_reveal = None;
+                self.set_quick_open(self.pinned, false);
                 self.focus.focus(w);
             }
             Action::OpenMenu(_) => unreachable!(),
@@ -1295,8 +1295,7 @@ impl Portal {
                 "escape" if self.quick_open => self.act(Action::CloseQuick, window, cx),
                 "escape" if window.is_fullscreen() => self.act(Action::Fullscreen, window, cx),
                 "f10" => {
-                    self.quick_open = true;
-                    self.quick_reveal = None;
+                    self.set_quick_open(true, false);
                     self.quick_focus_pending = true;
                     cx.notify();
                 }
@@ -1870,37 +1869,27 @@ mod dashboard;
 impl Render for Portal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if Window::window_handle(window) != self.main_window.into() {
-            if !self.menu_in(window) && !self.quick_focus.contains_focused(window, cx) {
+            if self.quick_open && !self.menu_in(window) && !self.quick_focus.contains_focused(window, cx) {
                 self.quick_focus.focus(window);
             }
-            let reveal = self.quick_reveal.filter(|_| self.quick_open);
-            let (opacity, active) = chrome::sidebar_opacity(
-                reveal,
-                std::time::Instant::now(),
-                reveal.is_some(),
-            );
-            if active {
-                window.request_animation_frame();
-            } else {
-                self.quick_reveal = None;
-            }
+            let width = self.quick_motion.width(std::time::Instant::now());
+            let drawer_visible = self.quick_open || width > 0;
             return div()
                 .id("quick-window")
                 .track_focus(&self.quick_focus)
                 .size_full()
                 .font_family(BODY_FONT)
                 .bg(rgb(PANEL))
+                .relative()
                 .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
                 .when(
-                    self.quick_open
-                        || (self.feedback_text.is_empty()
-                            && self.next_boost_fg.final_fps.is_none()),
-                    |d| d.child(self.quick_panel(opacity, cx)),
+                    drawer_visible,
+                    |d| d.child(self.quick_panel(cx)),
                 )
                 .when(
-                    !self.quick_open
+                    !drawer_visible
                         && (!self.feedback_text.is_empty()
                             || self.next_boost_fg.final_fps.is_some()),
                     |d| {
