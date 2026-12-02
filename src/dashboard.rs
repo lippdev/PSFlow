@@ -31,6 +31,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ),
     ("X.svg", include_bytes!("../assets/X.svg")),
     ("Pin.svg", include_bytes!("../assets/Pin.svg")),
+    ("Pause.svg", include_bytes!("../assets/Pause.svg")),
     ("Maximize.svg", include_bytes!("../assets/Maximize.svg")),
     (
         "PictureInPicture2.svg",
@@ -508,6 +509,18 @@ impl Portal {
             .child(Self::button(9100, "Cancelar", Action::Stop, cx))
     }
 
+    fn pause_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let (label, glyph) = if self.status == 3 {
+            ("Continuar", "Play.svg")
+        } else {
+            ("Pausar", "Pause.svg")
+        };
+        Self::button_base(91_024, Action::TogglePause, cx)
+            .gap_2()
+            .child(icon(glyph, TEXT))
+            .child(label)
+    }
+
     pub(super) fn playback_chrome(&self, cx: &Context<Self>) -> Div {
         let bar = || {
             div()
@@ -602,6 +615,7 @@ impl Portal {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .when(self.can_pause(), |d| d.child(self.pause_button(cx)))
                             .child(button(
                                 91_021,
                                 "Ajustes rápidos · F10",
@@ -878,6 +892,7 @@ impl Portal {
                             .pt_3()
                             .border_t_1()
                             .border_color(rgb(BORDER))
+                            .when(self.can_pause(), |d| d.child(self.pause_button(cx)))
                             .child(
                                 Self::button_base(9101, Action::Fullscreen, cx)
                                     .gap_2()

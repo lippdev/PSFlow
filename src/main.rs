@@ -35,7 +35,7 @@ const PIP_NEXT_BOOST: &str = "PiP indisponível enquanto o Next Boost está ativ
 const PIP_OLD_BRIDGE: &str = "PiP indisponível com esta versão do motor de vídeo.";
 const NEXT_BOOST_IN_PIP: &str = "Expanda o vídeo para ativar o Next Boost.";
 use gpui::{prelude::*, *};
-use player::{PipRect, PipTick, Presentation};
+use player::{PipRect, PipTick, PlaybackPause, Presentation};
 use quality::ResetScope;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use setup::PairStep;
@@ -95,6 +95,7 @@ enum Action {
     OpenQuick,
     PinQuick,
     TogglePip,
+    TogglePause,
     Fullscreen,
     Login,
     Scan,
@@ -136,6 +137,7 @@ struct Portal {
     local_preview: bool,
     presentation: Presentation,
     pip_tick: Option<PipTick>,
+    playback_pause: Option<PlaybackPause>,
     pip_rect: Option<PipRect>,
     player_rect: Option<PipRect>,
     profile: PathBuf,
@@ -485,6 +487,7 @@ impl Portal {
                 Presentation::Hidden
             },
             pip_tick: player::pip_tick(),
+            playback_pause: player::playback_pause(),
             pip_rect: None,
             player_rect: None,
             profile,
@@ -721,6 +724,14 @@ impl Portal {
                     player::return_panel_focus(self.quick_hwnd, main.hwnd.get());
                 }
                 self.focus.focus(w);
+            }
+            Action::TogglePause => {
+                if self.can_pause()
+                    && let Some(pause) = self.playback_pause
+                    && !unsafe { pause(self.media.0, self.status == 2) }
+                {
+                    self.notice = "O motor não conseguiu alterar o estado de reprodução.".into();
+                }
             }
             Action::TogglePip => {
                 if self.presentation == Presentation::Pip {
@@ -1158,6 +1169,13 @@ impl Portal {
         self.confirmation.is_some() || self.page.is_dialog()
     }
 
+    fn can_pause(&self) -> bool {
+        !self.media.0.is_null()
+            && matches!(self.status, 2 | 3)
+            && self.playback_pause.is_some()
+            && !self.next_boost_blocks_pip()
+    }
+
     fn next_boost_blocks_pip(&self) -> bool {
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let wanted = if self.presentation.opens_capture(self.status) {
@@ -1333,6 +1351,7 @@ impl Portal {
         }
         if self.presentation == Presentation::Player && self.presentation.shows_video(self.status) {
             match e.keystroke.key.as_str() {
+                "space" if self.can_pause() => self.act(Action::TogglePause, window, cx),
                 "f11" => self.act(Action::Fullscreen, window, cx),
                 "escape" if self.quick_open => self.act(Action::CloseQuick, window, cx),
                 "escape" if window.is_fullscreen() => self.act(Action::Fullscreen, window, cx),

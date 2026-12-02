@@ -147,6 +147,14 @@ API bool portal_preview(Player* p,const wchar_t* file) noexcept {
     try {p->engine.open(p->video,file,engine::PlayerOptions::from(p->quality));return true;}
     catch(...){return false;}
 }
+API bool portal_pause(Player* p,bool paused) noexcept {
+    try {
+        const auto playing=p->engine.snapshot().transport;
+        if(playing!=engine::TransportState::Playing&&playing!=engine::TransportState::Paused)return false;
+        p->engine.pause(paused);
+        return true;
+    } catch(...) {return false;}
+}
 API void portal_stop(Player* p){p->engine.stop();p->pad.stop();p->padStarted=false;}
 // Logical client coordinates work for both the DXGI child and the owned capture window.
 API int portal_pointer_x(Player* p){

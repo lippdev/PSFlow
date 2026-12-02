@@ -123,6 +123,7 @@ pub(super) fn return_panel_focus(panel: isize, owner: isize) {
 }
 
 pub(super) type PipTick = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, bool) -> i32;
+pub(super) type PlaybackPause = unsafe extern "C" fn(*mut c_void, bool) -> bool;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -133,16 +134,26 @@ unsafe extern "system" {
     ) -> Option<unsafe extern "system" fn()>;
 }
 
-pub(super) fn pip_tick() -> Option<PipTick> {
-    let name: Vec<u16> = "portal_media.dll".encode_utf16().chain([0]).collect();
+fn media_symbol(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn()> {
+    let dll: Vec<u16> = "portal_media.dll".encode_utf16().chain([0]).collect();
     unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
+        let module = GetModuleHandleW(dll.as_ptr());
         if module.is_null() {
             return None;
         }
-        GetProcAddress(module, c"portal_tick_rect".as_ptr())
-            .map(|symbol| std::mem::transmute::<unsafe extern "system" fn(), PipTick>(symbol))
+        GetProcAddress(module, name.as_ptr())
     }
+}
+
+pub(super) fn pip_tick() -> Option<PipTick> {
+    media_symbol(c"portal_tick_rect")
+        .map(|symbol| unsafe { std::mem::transmute::<unsafe extern "system" fn(), PipTick>(symbol) })
+}
+
+pub(super) fn playback_pause() -> Option<PlaybackPause> {
+    media_symbol(c"portal_pause").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), PlaybackPause>(symbol)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
