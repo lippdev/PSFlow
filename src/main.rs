@@ -379,7 +379,8 @@ impl Portal {
                                         p.media.0,
                                         if p.pinned { QUICK_WIDTH } else { 0 },
                                         rect.y,
-                                        (rect.width - if p.pinned { QUICK_WIDTH } else { 0 }).max(1),
+                                        (rect.width - if p.pinned { QUICK_WIDTH } else { 0 })
+                                            .max(1),
                                         rect.height,
                                         !p.modal_open(),
                                     )
@@ -701,7 +702,10 @@ impl Portal {
                 self.leave_at = None;
             }
             Action::OpenQuick => {
-                self.set_quick_open(true, self.chrome.pointer_input() && chrome::animations_enabled());
+                self.set_quick_open(
+                    true,
+                    self.chrome.pointer_input() && chrome::animations_enabled(),
+                );
                 self.quick_focus_pending = true;
             }
             Action::CloseQuick => {
@@ -1982,11 +1986,15 @@ impl Render for Portal {
             .flatten();
         let height = f32::from(window.viewport_size().height);
         let capture_requested = self.setting_value("frameGenerationBackend") as u32
-            >= next_boost_fg::FIRST_EXTERNAL && self.setting_value("multiplier") > 1.;
-        self.player_rect = (player && self.pip_tick.is_some() && !self.fullscreen
-            && !capture_requested && self.next_boost_fg.pid().is_none())
-            .then(|| PipRect::for_player(width as i32, height as i32))
-            .flatten();
+            >= next_boost_fg::FIRST_EXTERNAL
+            && self.setting_value("multiplier") > 1.;
+        self.player_rect = (player
+            && self.pip_tick.is_some()
+            && !self.fullscreen
+            && !capture_requested
+            && self.next_boost_fg.pid().is_none())
+        .then(|| PipRect::for_player(width as i32, height as i32))
+        .flatten();
         let waiting = page == Page::Stream && self.status == 1;
         let compact = width <= 1140.;
         let split = width >= 820.;
@@ -2082,7 +2090,10 @@ impl Render for Portal {
             }
             Page::Stream => {
                 if waiting {
-                    col = col.items_center().justify_center().child(self.connection_wait(session, cx));
+                    col = col
+                        .items_center()
+                        .justify_center()
+                        .child(self.connection_wait(session, cx));
                 } else if !live {
                     if !self.local_preview && session == chrome::Session::Failed {
                         col = col.child(self.page_header(
@@ -2139,10 +2150,14 @@ impl Render for Portal {
                 div()
                     .size_full()
                     .flex()
-                    .when(!player && !waiting, |row| row.child(self.navigation(page, compact, cx)))
+                    .when(!player && !waiting, |row| {
+                        row.child(self.navigation(page, compact, cx))
+                    })
                     .child(col.opacity(self.chrome.content_opacity())),
             )
-            .when(self.player_rect.is_some(), |root| root.child(self.playback_chrome(cx)))
+            .when(self.player_rect.is_some(), |root| {
+                root.child(self.playback_chrome(cx))
+            })
             .when_some(
                 self.pip_rect
                     .filter(|_| !dialog && self.presentation.shows_video(self.status)),
