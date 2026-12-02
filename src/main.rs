@@ -1970,7 +1970,10 @@ impl Render for Portal {
         if !popup_active {
             self.closing_menu = None;
         }
-        let highlight_active = self.menu.as_ref().is_some_and(|menu| menu.highlight.active(now));
+        let highlight_active = self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.highlight.active(now));
         if popup_active || highlight_active {
             window.on_next_frame(|window, _| window.refresh());
         }

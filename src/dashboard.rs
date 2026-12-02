@@ -399,10 +399,16 @@ impl Portal {
                 )
             })
             .when(bitrate, |menu| {
-                menu.child(div().absolute()
-                    .left(px(8.)).right(px(8.))
-                    .top(px(34. + 35. * open.highlight.position()))
-                    .h(px(31.)).rounded_md().bg(rgba(0xffffff17)))
+                menu.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .right(px(8.))
+                        .top(px(34. + 35. * open.highlight.position()))
+                        .h(px(31.))
+                        .rounded_md()
+                        .bg(rgba(0xffffff17)),
+                )
             })
             .children(options.into_iter().enumerate().map(|(i, label)| {
                 Self::menu_item(
@@ -646,12 +652,15 @@ impl Portal {
                             .items_center()
                             .gap_2()
                             .when(self.can_pause(), |d| d.child(self.pause_button(cx)))
-                            .child(button(
-                                91_021,
-                                "Ajustes rápidos · F10",
-                                "Settings2.svg",
-                                Action::OpenQuick,
-                            ).track_focus(&self.quick_trigger_focus))
+                            .child(
+                                button(
+                                    91_021,
+                                    "Ajustes rápidos · F10",
+                                    "Settings2.svg",
+                                    Action::OpenQuick,
+                                )
+                                .track_focus(&self.quick_trigger_focus),
+                            )
                             .child(button(
                                 91_022,
                                 "PiP · F9",
