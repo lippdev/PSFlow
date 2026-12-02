@@ -23,11 +23,11 @@ const ICONS: &[(&str, &[u8])] = &[
     ("Film.svg", include_bytes!("../assets/Film.svg")),
     ("Search.svg", include_bytes!("../assets/Search.svg")),
     ("ChevronRight.svg", include_bytes!("../assets/ChevronRight.svg")),
-    ("ChevronDown.svg", include_bytes!("../assets/ChevronDown.svg")),
     ("X.svg", include_bytes!("../assets/X.svg")),
     ("Pin.svg", include_bytes!("../assets/Pin.svg")),
     ("Maximize.svg", include_bytes!("../assets/Maximize.svg")),
     ("PictureInPicture2.svg", include_bytes!("../assets/PictureInPicture2.svg")),
+    ("RotateCcw.svg", include_bytes!("../assets/RotateCcw.svg")),
     ("Check.svg", include_bytes!("../assets/Check.svg")),
     ("dualsense.svg", include_bytes!("../assets/dualsense.svg")),
 ];
@@ -65,10 +65,11 @@ impl Portal {
     ) -> Div {
         let heading = div()
             .min_w_0()
+            .when(searchable || reset.is_some(), |d| d.flex_1().min_w(px(280.)))
             .child(
                 div()
                     .font_family(DISPLAY_FONT)
-                    .text_size(px(if title == "Remote Play." { if width <= 1140. { 39. } else { (width * 0.036).clamp(39., 49.) } } else { (width * 0.035).clamp(31., 39.) }))
+                    .text_size(px(if title == "Remote Play." { if width <= 1140. { 39. } else { (width * 0.036).clamp(39., 49.) } } else { (width * 0.032).clamp(32., 42.) }))
                     .line_height(px(if title == "Remote Play." && width > 1140. { 55. } else { 44. }))
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .child(title),
@@ -76,7 +77,7 @@ impl Portal {
             .child(
                 div()
                     .mt(px(6.))
-                    .max_w(px(if title == "Remote Play." { 460. } else { 510. }))
+                    .max_w(px(if title == "Remote Play." { 445. } else { 420. }))
                     .text_size(px(16.))
                     .line_height(px(24.))
                     .text_color(rgb(MUTED))
@@ -88,17 +89,20 @@ impl Portal {
             .flex_wrap()
             .justify_end()
             .items_center()
-            .gap_2()
+            .gap_3()
+            .flex_shrink_0()
             .when(searchable, |d| {
                 d.child(
                     div()
                         .id("filter-settings")
                         .track_focus(&self.search_focus)
-                        .w(px(220.))
-                        .h(px(36.))
+                        .w(px(if width <= 1140. { 196. } else { 232. }))
+                        .h(px(40.))
                         .px_3()
                         .flex()
                         .items_center()
+                        .gap_2()
+                        .child(icon("Search.svg", MUTED))
                         .rounded_lg()
                         .border_1()
                         .border_color(rgb(CONTROL_BORDER))
@@ -119,12 +123,9 @@ impl Portal {
                 )
             })
             .when_some(reset, |d, scope| {
-                d.child(Self::button(
-                    36_010,
-                    "Restaurar padrões",
-                    Action::AskReset(scope),
-                    cx,
-                ))
+                d.child(Self::button_base(36_010, Action::AskReset(scope), cx)
+                    .h(px(40.)).gap_2().text_size(px(14.5))
+                    .child(icon("RotateCcw.svg", TEXT)).child("Restaurar padrões"))
             });
         div()
             .flex()
@@ -133,6 +134,7 @@ impl Portal {
             .justify_between()
             .gap_4()
             .pb(px(if width <= 1140. { 16. } else { 24. }))
+            .when(searchable, |d| d.border_b_1().border_color(rgb(BORDER)).mb_6())
             .child(heading)
             .when(searchable || reset.is_some(), |d| d.child(tools))
     }
@@ -337,7 +339,7 @@ impl Portal {
             }))
             .when(bitrate, |menu| menu.child(
                 div().px_2().h(px(22.)).flex_shrink_0().text_size(px(12.))
-                    .text_color(rgb(MUTED)).child("Bitrate")
+                    .text_color(rgb(MUTED)).child(if matches!(self.status, 1..=3) { "Vale na próxima conexão" } else { "Limite de banda" })
             ))
             .children(options.into_iter().enumerate().map(|(i, label)| {
                 Self::menu_item(
@@ -597,19 +599,23 @@ impl Portal {
                     })
                     .when(!pip_blocked, |d| {
                         d.child(
-                            Self::button(
+                            Self::button_base(
                                 9103,
-                                if self.pip_tick.is_some() {
-                                    "Voltar com PiP · F9"
-                                } else {
-                                    "Voltar à visão geral"
-                                },
                                 if self.pip_tick.is_some() {
                                     Action::TogglePip
                                 } else {
                                     Action::Page(Page::Session)
                                 },
                                 cx,
+                            )
+                            .gap_2()
+                            .child(icon("PictureInPicture2.svg", TEXT))
+                            .child(
+                                if self.pip_tick.is_some() {
+                                    "Voltar com PiP · F9"
+                                } else {
+                                    "Voltar à visão geral"
+                                },
                             )
                             .min_w_0()
                             .min_h(px(30.))
@@ -679,16 +685,9 @@ impl Portal {
                             .pt_3()
                             .border_t_1()
                             .border_color(rgb(BORDER))
-                            .child(Self::button(
-                                9101,
-                                if self.fullscreen {
-                                    "Sair da tela cheia · F11"
-                                } else {
-                                    "Tela cheia · F11"
-                                },
-                                Action::Fullscreen,
-                                cx,
-                            ))
+                            .child(Self::button_base(9101, Action::Fullscreen, cx)
+                                .gap_2().child(icon("Maximize.svg", TEXT))
+                                .child(if self.fullscreen { "Sair da tela cheia · F11" } else { "Tela cheia · F11" }))
                             .child(
                                 Self::button(
                                     9104,
@@ -1176,16 +1175,16 @@ impl Portal {
             .min_w_0()
             .child(
                 div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .when(!detail.is_empty(), |d| {
                 d.child(
                     div()
                         .mt(px(2.))
-                        .text_size(px(12.5))
-                        .line_height(px(17.))
+                        .text_size(px(14.))
+                        .line_height(px(20.))
                         .text_color(rgb(MUTED))
                         .child(detail),
                 )
@@ -1300,8 +1299,10 @@ impl Portal {
         div()
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap_2()
             .flex_shrink_0()
+            .child(Self::step_button(50_000 + i * 2, "−", Action::Change(i, -1.), cx)
+                .h(px(32.)).bg(rgb(BUTTON)).border_1().border_color(rgb(CONTROL_BORDER)))
             .child(
                 div()
                     .id(("range", i))
@@ -1375,6 +1376,8 @@ impl Portal {
                         .size_full(),
                     ),
             )
+            .child(Self::step_button(50_001 + i * 2, "+", Action::Change(i, 1.), cx)
+                .h(px(32.)).bg(rgb(BUTTON)).border_1().border_color(rgb(CONTROL_BORDER)))
             .child(
                 div()
                     .min_w(px(46.))
@@ -1390,7 +1393,7 @@ impl Portal {
                     .text_size(px(13.))
                     .font_family("Consolas")
                     .text_color(rgb(MUTED))
-                    .child(value.to_string()),
+                    .child(value.to_string().replace('.', ",")),
             )
     }
 
@@ -2103,6 +2106,13 @@ impl Portal {
     fn bitrate_control(&self, quick: bool, cx: &Context<Self>) -> AnyElement {
         let trigger = Self::button_base(6, Action::OpenMenu(chrome::MenuSpec::Bitrate), cx)
             .child(format!("{} Mbps", self.bitrate))
+            .on_key_down(cx.listener(|p, event: &KeyDownEvent, w, cx| {
+                if matches!(event.keystroke.key.as_str(), "up" | "down") {
+                    p.chrome.input(false);
+                    p.act(Action::OpenMenu(chrome::MenuSpec::Bitrate), w, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .when(!quick, |d| d.track_focus(&self.bitrate_focus))
             .focus(|d| d.shadow(chrome::focus_ring()))
             .min_w(px(126.))

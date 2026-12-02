@@ -1414,6 +1414,7 @@ impl Portal {
     }
 
     fn quick_input(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.chrome.input(false);
         if self.menu_input(e, w, cx) {
             return;
         }
@@ -1494,17 +1495,13 @@ impl Portal {
             .on_key_down(cx.listener(move |p, event: &KeyDownEvent, w, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    if Window::window_handle(w) == p.main_window.into() {
-                        p.chrome.input(false);
-                    }
+                    p.chrome.input(false);
                     p.act(act, w, cx);
                 }
             }))
             .cursor_pointer()
             .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
-                if Window::window_handle(w) == p.main_window.into() {
-                    p.chrome.input(!event.is_keyboard());
-                }
+                p.chrome.input(!event.is_keyboard());
                 p.act(act, w, cx);
             }))
     }

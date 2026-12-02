@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TOGGLE: Duration = Duration::from_millis(135);
+const TOGGLE: Duration = Duration::from_millis(120);
 const NAV: Duration = Duration::from_millis(180);
 const DRAWER: Duration = Duration::from_millis(240);
 const POPUP: Duration = Duration::from_millis(180);
@@ -128,8 +128,8 @@ pub(super) struct Menu {
 
 pub(super) fn menu_cursor(index: usize, len: usize, key: &str) -> Option<usize> {
     match key {
-        "up" => Some(index.checked_sub(1).unwrap_or(len - 1)),
-        "down" => Some((index + 1) % len),
+        "up" | "left" => Some(index.checked_sub(1).unwrap_or(len - 1)),
+        "down" | "right" => Some((index + 1) % len),
         "home" => Some(0),
         "end" => Some(len - 1),
         _ => None,
