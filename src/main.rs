@@ -8,22 +8,29 @@ mod player;
 mod preferences;
 mod quality;
 mod setup;
+mod typography;
 
-const BACKGROUND: u32 = 0x0c0d10;
-const PANEL: u32 = 0x16181e;
+use typography::TrackedText;
+
+const BACKGROUND: u32 = 0x0e0f11;
+const PANEL: u32 = 0x18191d;
 const TEXT: u32 = 0xf5f5f7;
-const MUTED: u32 = 0x9a9fa9;
-const SUBTLE: u32 = 0x6c727f;
-const BUTTON: u32 = 0x23262f;
-const BUTTON_HOVER: u32 = 0x2c303c;
-const ACCENT: u32 = 0x0a84ff;
-const ACCENT_HOVER: u32 = 0x2b95ff;
-const BORDER: u32 = 0x22242b;
-const CONTROL_BORDER: u32 = 0x363944;
-const FOCUS: u32 = 0x72b7ff;
-const QUICK_WIDTH: i32 = 320;
-const EDGE: i32 = 12;
-const SIDEBAR: i32 = 260;
+const MUTED: u32 = 0x9b9da6;
+const SUBTLE: u32 = 0x8b8d96;
+const BUTTON: u32 = 0x1c1e23;
+const BUTTON_HOVER: u32 = 0x262830;
+const ACCENT: u32 = 0xffffff;
+const ACCENT_HOVER: u32 = 0xe4e5ea;
+const BORDER: u32 = 0x26282f;
+const CONTROL_BORDER: u32 = 0x3a3d46;
+const FOCUS: u32 = 0xffffff;
+const QUICK_WIDTH: i32 = 352;
+const COMPACT_SIDEBAR: f32 = 232.;
+const DESKTOP_SIDEBAR: f32 = 252.;
+const EDGE: i32 = 14;
+const DISPLAY_FONT: &str = "PSFlow Bricolage";
+const BODY_FONT: &str = "PSFlow Source Sans";
+const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
 const DEFAULT_FG_TOGGLE_MULTIPLIER: f32 = 2.;
@@ -31,7 +38,7 @@ const PIP_NEXT_BOOST: &str = "PiP indisponível enquanto o Next Boost está ativ
 const PIP_OLD_BRIDGE: &str = "PiP indisponível com esta versão do motor de vídeo.";
 const NEXT_BOOST_IN_PIP: &str = "Expanda o vídeo para ativar o Next Boost.";
 use gpui::{prelude::*, *};
-use player::{PipRect, PipTick, Presentation};
+use player::{PipRect, PipTick, PlaybackPause, Presentation};
 use quality::ResetScope;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use setup::PairStep;
@@ -88,11 +95,15 @@ enum Action {
     CaptureCadence,
     OpenReport,
     CloseQuick,
+    OpenQuick,
     PinQuick,
     TogglePip,
+    TogglePause,
     Fullscreen,
     Login,
     Scan,
+    ScanNetwork,
+    LocalVideo,
     SelectConsole(usize),
     Page(Page),
     AccountHelp,
@@ -124,13 +135,14 @@ enum Confirmation {
 }
 
 struct Portal {
-    hero: Option<std::sync::Arc<Image>>,
     next_boost_fg: next_boost_fg::NextBoostFg,
     media: Rc<Media>,
     local_preview: bool,
     presentation: Presentation,
     pip_tick: Option<PipTick>,
+    playback_pause: Option<PlaybackPause>,
     pip_rect: Option<PipRect>,
+    player_rect: Option<PipRect>,
     profile: PathBuf,
     quality_file: PathBuf,
     bitrate_file: PathBuf,
@@ -143,9 +155,11 @@ struct Portal {
     report: Option<PathBuf>,
     capture_message: String,
     quick_open: bool,
-    quick_reveal: Option<std::time::Instant>,
+    quick_motion: chrome::ReversibleMotion,
     quick_hwnd: isize,
     quick_focus: FocusHandle,
+    quick_trigger_focus: FocusHandle,
+    quick_close_focus: FocusHandle,
     quick_focus_pending: bool,
     quick_scroll: ScrollHandle,
     pinned: bool,
@@ -153,6 +167,8 @@ struct Portal {
     previous_x: i32,
     previous_multiplier: f32,
     menu: Option<chrome::Menu>,
+    closing_menu: Option<chrome::Menu>,
+    popup_motion: chrome::ReversibleMotion,
     menu_focus: FocusHandle,
     chrome: chrome::Motion,
     chrome_page: Option<Page>,
@@ -197,11 +213,23 @@ impl Portal {
             [flag, path] if flag == "--test-video" => Some(PathBuf::from(path)),
             _ => None,
         };
-        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(
-            if preview.is_some() {
-                "VeloraNR-test-video"
-            } else {
-                "PortalPS5"
+        let root = std::env::var_os("PSFLOW_PROFILE_DIR").map_or_else(
+            || {
+                PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(
+                    if preview.is_some() {
+                        "VeloraNR-test-video"
+                    } else {
+                        "PortalPS5"
+                    },
+                )
+            },
+            |path| {
+                let root = PathBuf::from(path);
+                if preview.is_some() {
+                    root.join("test-video")
+                } else {
+                    root
+                }
             },
         );
         let mut notice = std::fs::create_dir_all(&root)
@@ -261,6 +289,7 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
+        let panel_stage = player::panel_stage();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -284,11 +313,11 @@ impl Portal {
                                 {
                                     p.leave_at = None;
                                     true
-                                } else if p.quick_open && !(0..QUICK_WIDTH + 10).contains(&x) {
+                                } else if p.quick_open && !(0..QUICK_WIDTH).contains(&x) {
                                     p.leave_at
                                         .get_or_insert_with(std::time::Instant::now)
                                         .elapsed()
-                                        < Duration::from_millis(if pip_notice { 5000 } else { 650 })
+                                        < Duration::from_millis(if pip_notice { 5000 } else { 260 })
                                 } else {
                                     p.leave_at = None;
                                     p.quick_open
@@ -297,16 +326,14 @@ impl Portal {
                                 };
                                 p.previous_x = x;
                                 if open != p.quick_open {
-                                    p.quick_open = open;
-                                    p.quick_reveal = open.then(std::time::Instant::now);
+                                    p.set_quick_open(open, chrome::animations_enabled());
                                     if !open && pip_notice {
                                         p.notice.clear();
                                     }
                                     cx.notify();
                                 }
                             } else {
-                                p.quick_open = false;
-                                p.quick_reveal = None;
+                                p.set_quick_open(false, false);
                                 if p.menu
                                     .as_ref()
                                     .is_some_and(|menu| menu.window != p.main_window.into())
@@ -319,27 +346,26 @@ impl Portal {
                                 p.leave_at = None;
                                 p.previous_x = -1;
                             }
+                            let drawer_width = p.quick_motion.width(std::time::Instant::now());
+                            let drawer_visible = p.quick_open || drawer_width > 0;
                             let panel = (
                                 Rc::clone(&p.media),
                                 playing
-                                    && (p.quick_open
+                                    && (drawer_visible
                                         || !p.feedback_text.is_empty()
                                         || p.next_boost_fg.final_fps.is_some()),
-                                if !p.quick_open && p.feedback_text.is_empty() {
+                                if drawer_visible {
+                                    drawer_width.max(1)
+                                } else if p.feedback_text.is_empty() {
                                     100
                                 } else {
                                     QUICK_WIDTH
                                 },
-                                if !p.quick_open { 48 } else { 0 },
+                                if drawer_visible { 0 } else { 48 },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
+                                p.player_rect.is_some(),
                             );
-                            let sidebar = if playing && p.pinned {
-                                QUICK_WIDTH
-                            } else if playing {
-                                0
-                            } else {
-                                SIDEBAR
-                            };
+                            let sidebar = if playing && p.pinned { QUICK_WIDTH } else { 0 };
                             let show = p.presentation.shows_video(p.status);
                             let state = unsafe {
                                 if let (Presentation::Pip, Some(tick)) =
@@ -357,6 +383,18 @@ impl Portal {
                                     } else {
                                         tick(p.media.0, 0, 0, 0, 0, false)
                                     }
+                                } else if let (true, Some(tick), Some(rect)) =
+                                    (playing, p.pip_tick, p.player_rect)
+                                {
+                                    tick(
+                                        p.media.0,
+                                        if p.pinned { QUICK_WIDTH } else { 0 },
+                                        rect.y,
+                                        (rect.width - if p.pinned { QUICK_WIDTH } else { 0 })
+                                            .max(1),
+                                        rect.height,
+                                        !p.modal_open(),
+                                    )
                                 } else {
                                     portal_tick(p.media.0, sidebar, playing)
                                 }
@@ -437,8 +475,19 @@ impl Portal {
                 else {
                     break;
                 };
-                if let Some((media, show, width, height, focus)) = panel {
-                    unsafe { portal_panel(media.0, show, width, height) };
+                if let Some((media, show, width, height, focus, in_stage)) = panel {
+                    unsafe {
+                        if let Some(panel_stage) = panel_stage {
+                            let (top, bottom) = if in_stage {
+                                (PipRect::PLAYER_HEADER, PipRect::PLAYER_FOOTER)
+                            } else {
+                                (0, 0)
+                            };
+                            panel_stage(media.0, show, width, height, top, bottom);
+                        } else {
+                            portal_panel(media.0, show, width, height);
+                        }
+                    };
                     if let Some(panel) = focus
                         && player::finish_panel_focus_request(panel, hwnd.hwnd.get())
                     {
@@ -449,12 +498,6 @@ impl Portal {
         })
         .detach();
         let mut portal = Self {
-            hero: std::env::current_exe()
-                .ok()
-                .and_then(|path| {
-                    std::fs::read(path.with_file_name("assets").join("ps5-studio.jpg")).ok()
-                })
-                .map(|bytes| std::sync::Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))),
             next_boost_fg: Default::default(),
             media: Rc::new(media),
             local_preview: preview.is_some(),
@@ -464,7 +507,9 @@ impl Portal {
                 Presentation::Hidden
             },
             pip_tick: player::pip_tick(),
+            playback_pause: player::playback_pause(),
             pip_rect: None,
+            player_rect: None,
             profile,
             quality_file,
             bitrate_file,
@@ -477,9 +522,11 @@ impl Portal {
             report: None,
             capture_message: String::new(),
             quick_open: false,
-            quick_reveal: None,
+            quick_motion: Default::default(),
             quick_hwnd: 0,
             quick_focus: cx.focus_handle(),
+            quick_trigger_focus: cx.focus_handle().tab_stop(true),
+            quick_close_focus: cx.focus_handle().tab_stop(true),
             quick_focus_pending: false,
             quick_scroll: ScrollHandle::new(),
             pinned: false,
@@ -487,6 +534,8 @@ impl Portal {
             previous_x: -1,
             previous_multiplier: DEFAULT_FG_TOGGLE_MULTIPLIER,
             menu: None,
+            closing_menu: None,
+            popup_motion: Default::default(),
             menu_focus: cx.focus_handle().tab_stop(false),
             chrome: chrome::Motion::default(),
             chrome_page: None,
@@ -531,6 +580,48 @@ impl Portal {
             let _ = this.update(cx, |portal, cx| {
                 portal.discovery = results;
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_quick_open(&mut self, open: bool, animate: bool) {
+        self.quick_open = open;
+        self.quick_motion
+            .set_open(open, animate, std::time::Instant::now());
+    }
+
+    fn open_local_video(&self, cx: &mut Context<Self>) {
+        if matches!(self.status, 1..=5) {
+            return;
+        }
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Testar vídeo local".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let _ = this.update(cx, |portal, cx| {
+                if matches!(portal.status, 1..=5) {
+                    return;
+                }
+                let result = std::env::current_exe().and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .arg("--test-video")
+                        .arg(path)
+                        .spawn()
+                });
+                if let Err(error) = result {
+                    portal.notice = format!("Falha ao iniciar o teste de vídeo: {error}");
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -637,17 +728,38 @@ impl Portal {
                 self.pinned = !self.pinned;
                 self.leave_at = None;
             }
+            Action::OpenQuick => {
+                self.set_quick_open(
+                    true,
+                    self.chrome.pointer_input() && chrome::animations_enabled(),
+                );
+                self.quick_focus_pending = true;
+            }
             Action::CloseQuick => {
                 self.pinned = false;
-                self.quick_open = false;
-                self.quick_reveal = None;
+                self.set_quick_open(
+                    false,
+                    self.chrome.pointer_input() && chrome::animations_enabled(),
+                );
                 self.quick_focus_pending = false;
                 if let Ok(handle) = HasWindowHandle::window_handle(&*w)
                     && let RawWindowHandle::Win32(main) = handle.as_raw()
                 {
                     player::return_panel_focus(self.quick_hwnd, main.hwnd.get());
                 }
-                self.focus.focus(w);
+                if self.player_rect.is_some() {
+                    self.quick_trigger_focus.focus(w);
+                } else {
+                    self.focus.focus(w);
+                }
+            }
+            Action::TogglePause => {
+                if self.can_pause()
+                    && let Some(pause) = self.playback_pause
+                    && !unsafe { pause(self.media.0, self.status == 2) }
+                {
+                    self.notice = "O motor não conseguiu alterar o estado de reprodução.".into();
+                }
             }
             Action::TogglePip => {
                 if self.presentation == Presentation::Pip {
@@ -658,14 +770,12 @@ impl Portal {
                     session_event("presentation=pip-unavailable reason=missing-export");
                     self.notice = PIP_OLD_BRIDGE.into();
                     self.leave_at = None;
-                    self.quick_open = true;
-                    self.quick_reveal = None;
+                    self.set_quick_open(true, false);
                 } else if self.next_boost_blocks_pip() {
                     session_event("presentation=pip-unavailable reason=next-boost");
                     self.notice = PIP_NEXT_BOOST.into();
                     self.leave_at = None;
-                    self.quick_open = true;
-                    self.quick_reveal = None;
+                    self.set_quick_open(true, false);
                 } else {
                     let size = w.viewport_size();
                     let rect = PipRect::for_client(
@@ -682,7 +792,7 @@ impl Portal {
                         self.page = Page::Session;
                         self.notice.clear();
                         self.pinned = false;
-                        self.quick_open = false;
+                        self.set_quick_open(false, false);
                         self.focus.focus(w);
                         session_event("presentation=pip");
                     } else {
@@ -698,8 +808,7 @@ impl Portal {
                     session_event("presentation=player");
                 }
                 w.toggle_fullscreen();
-                self.quick_open = self.pinned;
-                self.quick_reveal = None;
+                self.set_quick_open(self.pinned, false);
                 self.focus.focus(w);
             }
             Action::OpenMenu(_) => unreachable!(),
@@ -729,7 +838,11 @@ impl Portal {
             Action::ShowFilterTab(tab) => self.filter_tab = tab,
             Action::ShowNrLayer(layer) => self.nr_layer = layer,
             Action::AccountHelp => cx.open_url("https://pyrosoft.pro/psnid/"),
-            Action::Scan => {
+            Action::LocalVideo => self.open_local_video(cx),
+            Action::Scan | Action::ScanNetwork => {
+                if matches!(action, Action::ScanNetwork) {
+                    self.act(Action::Page(Page::Network), w, cx);
+                }
                 if !matches!(self.discovery, discovery::State::Searching) {
                     self.scan(cx);
                 }
@@ -910,9 +1023,13 @@ impl Portal {
                 self.pip_rect = None;
             }
             Action::Bitrate(requested) => {
-                self.bitrate_focus.focus(w);
                 match std::fs::write(&self.bitrate_file, requested.to_string()) {
-                    Ok(()) => self.bitrate = requested,
+                    Ok(()) => {
+                        self.bitrate = requested;
+                        if matches!(self.status, 1..=3) {
+                            self.notice = format!("{requested} Mbps salvo para a próxima conexão.");
+                        }
+                    }
                     Err(err) => self.notice = format!("Falha ao salvar o bitrate: {err}"),
                 }
             }
@@ -1080,6 +1197,13 @@ impl Portal {
         self.confirmation.is_some() || self.page.is_dialog()
     }
 
+    fn can_pause(&self) -> bool {
+        !self.media.0.is_null()
+            && matches!(self.status, 2 | 3)
+            && self.playback_pause.is_some()
+            && !self.next_boost_blocks_pip()
+    }
+
     fn next_boost_blocks_pip(&self) -> bool {
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let wanted = if self.presentation.opens_capture(self.status) {
@@ -1146,33 +1270,49 @@ impl Portal {
                 } => ((self.values[field] - first) as usize).min(count - 1),
             };
             let scroll = ScrollHandle::new();
-            scroll.scroll_to_item(cursor);
+            scroll.scroll_to_item(cursor + usize::from(spec == chrome::MenuSpec::Bitrate));
             let fallback = if Window::window_handle(window) == self.main_window.into() {
                 &self.focus
             } else {
                 &self.quick_focus
             };
+            let now = std::time::Instant::now();
+            let reversing = self.closing_menu.take().is_some_and(|menu| {
+                menu.spec == spec && menu.window == Window::window_handle(window)
+            });
+            if !reversing {
+                self.popup_motion.set_popup(false, false, now);
+            }
+            self.popup_motion.set_popup(
+                true,
+                self.chrome.pointer_input() && chrome::animations_enabled(),
+                now,
+            );
             self.menu = Some(chrome::Menu {
                 spec,
                 cursor,
+                highlight: chrome::MenuHighlight::new(cursor),
                 trigger: window.focused(cx).unwrap_or_else(|| fallback.clone()),
                 window: Window::window_handle(window),
                 scroll,
             });
             self.menu_focus.focus(window);
-            if Window::window_handle(window) == self.main_window.into() {
-                self.chrome.open_popup();
-            }
         }
         cx.notify();
     }
 
     fn close_menu(&mut self, window: &mut Window, restore_focus: bool) {
         if let Some(menu) = self.menu.take() {
-            self.chrome.close_popup();
+            let now = std::time::Instant::now();
+            self.popup_motion.set_popup(
+                false,
+                self.chrome.pointer_input() && chrome::animations_enabled(),
+                now,
+            );
             if restore_focus && menu.window == Window::window_handle(window) {
                 menu.trigger.focus(window);
             }
+            self.closing_menu = self.popup_motion.active(now).then_some(menu);
         }
     }
 
@@ -1221,7 +1361,9 @@ impl Portal {
                     return false;
                 };
                 menu.cursor = cursor;
-                menu.scroll.scroll_to_item(cursor);
+                menu.highlight.set(cursor, false);
+                menu.scroll
+                    .scroll_to_item(cursor + usize::from(menu.spec == chrome::MenuSpec::Bitrate));
             }
         }
         cx.stop_propagation();
@@ -1230,6 +1372,7 @@ impl Portal {
     }
 
     fn input(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.chrome.input(false);
         let k = &e.keystroke;
         if self.menu_input(e, window, cx) {
             return;
@@ -1253,15 +1396,12 @@ impl Portal {
         }
         if self.presentation == Presentation::Player && self.presentation.shows_video(self.status) {
             match e.keystroke.key.as_str() {
+                "space" if self.can_pause() => self.act(Action::TogglePause, window, cx),
                 "f11" => self.act(Action::Fullscreen, window, cx),
                 "escape" if self.quick_open => self.act(Action::CloseQuick, window, cx),
                 "escape" if window.is_fullscreen() => self.act(Action::Fullscreen, window, cx),
-                "f10" => {
-                    self.quick_open = true;
-                    self.quick_reveal = None;
-                    self.quick_focus_pending = true;
-                    cx.notify();
-                }
+                "f10" if self.quick_open => self.act(Action::CloseQuick, window, cx),
+                "f10" => self.act(Action::OpenQuick, window, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -1299,7 +1439,7 @@ impl Portal {
             return;
         }
         if !self.page.is_dialog() {
-            if matches!(self.page, Page::Quality | Page::Dlss)
+            if matches!(self.page, Page::Quality | Page::Dlss | Page::FrameGen)
                 && self.search_focus.is_focused(window)
             {
                 match k.key.as_str() {
@@ -1377,6 +1517,7 @@ impl Portal {
     }
 
     fn quick_input(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.chrome.input(false);
         if self.menu_input(e, w, cx) {
             return;
         }
@@ -1416,7 +1557,7 @@ impl Portal {
             | Action::Login
             | Action::Pair
             | Action::ContinuePair
-            | Action::Page(Page::Pair) => (ACCENT, ACCENT_HOVER),
+            | Action::Page(Page::Pair | Page::Stream) => (ACCENT, ACCENT_HOVER),
             Action::Page(Page::Session | Page::Quality) | Action::Scan => (PANEL, BUTTON),
             _ => (BUTTON, BUTTON_HOVER),
         };
@@ -1437,13 +1578,10 @@ impl Portal {
             } else {
                 CONTROL_BORDER
             }))
-            .text_size(px(13.5))
-            .font_weight(if base == ACCENT {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
-            .text_color(rgb(TEXT))
+            .text_size(px(15.))
+            .line_height(relative(1.15))
+            .font_weight(FontWeight(620.))
+            .text_color(rgb(if base == ACCENT { ACCENT_INK } else { TEXT }))
             .bg(rgb(base))
             .hover(move |style| style.bg(rgb(hover)))
     }
@@ -1457,18 +1595,20 @@ impl Portal {
             .on_key_down(cx.listener(move |p, event: &KeyDownEvent, w, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    if Window::window_handle(w) == p.main_window.into() {
+                    if !event.is_held {
                         p.chrome.input(false);
+                        p.act(act, w, cx);
                     }
-                    p.act(act, w, cx);
                 }
             }))
             .cursor_pointer()
             .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
-                if Window::window_handle(w) == p.main_window.into() {
-                    p.chrome.input(!event.is_keyboard());
+                // Keyboard actions dispatch on key-down. GPUI also synthesizes a click
+                // on key-up, which may reach the newly restored focus after selection.
+                if !event.is_keyboard() {
+                    p.chrome.input(true);
+                    p.act(act, w, cx);
                 }
-                p.act(act, w, cx);
             }))
     }
     fn dialog(&self, cx: &Context<Self>) -> AnyElement {
@@ -1530,7 +1670,7 @@ impl Portal {
                             )
                             .child(
                                 Self::button(36_021, confirm, Action::Confirm, cx)
-                                    .text_color(rgb(0xff827b)),
+                                    .text_color(rgb(0xe4e5ea)),
                             ),
                     ),
             );
@@ -1599,14 +1739,14 @@ impl Portal {
                                 .bg(rgb(if active {
                                     ACCENT
                                 } else if done {
-                                    0x173124
+                                    0x25272e
                                 } else {
                                     BUTTON
                                 }))
                                 .text_color(rgb(if active {
                                     BACKGROUND
                                 } else if done {
-                                    0x30d158
+                                    0xf5f5f7
                                 } else {
                                     MUTED
                                 }))
@@ -1831,37 +1971,43 @@ impl Portal {
 mod dashboard;
 impl Render for Portal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = std::time::Instant::now();
+        let popup_active = self.popup_motion.active(now);
+        if !popup_active {
+            self.closing_menu = None;
+        }
+        let highlight_active = self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.highlight.active(now));
+        if popup_active || highlight_active {
+            window.on_next_frame(|window, _| window.refresh());
+        }
         if Window::window_handle(window) != self.main_window.into() {
-            if !self.menu_in(window) && !self.quick_focus.contains_focused(window, cx) {
-                self.quick_focus.focus(window);
+            if self.quick_open && !self.menu_in(window) {
+                if self.quick_focus_pending {
+                    self.quick_close_focus.focus(window);
+                } else if !self.quick_focus.contains_focused(window, cx) {
+                    self.quick_focus.focus(window);
+                }
             }
-            let reveal = self.quick_reveal.filter(|_| self.quick_open);
-            let (opacity, active) = chrome::sidebar_opacity(
-                reveal,
-                std::time::Instant::now(),
-                reveal.is_some() && chrome::animations_enabled(),
-            );
-            if active {
-                window.request_animation_frame();
-            } else {
-                self.quick_reveal = None;
-            }
+            let width = self.quick_motion.width(std::time::Instant::now());
+            let drawer_visible = self.quick_open || width > 0;
             return div()
                 .id("quick-window")
                 .track_focus(&self.quick_focus)
                 .size_full()
-                .font_family("Instrument Sans")
-                .bg(rgb(BACKGROUND))
+                .font(typography::body_font())
+                .text_size(px(16.))
+                .line_height(relative(1.5))
+                .bg(rgb(PANEL))
+                .relative()
+                .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
+                .when(drawer_visible, |d| d.child(self.quick_panel(cx)))
                 .when(
-                    self.quick_open
-                        || (self.feedback_text.is_empty()
-                            && self.next_boost_fg.final_fps.is_none()),
-                    |d| d.child(self.quick_panel(opacity, cx)),
-                )
-                .when(
-                    !self.quick_open
+                    !drawer_visible
                         && (!self.feedback_text.is_empty()
                             || self.next_boost_fg.final_fps.is_some()),
                     |d| {
@@ -1922,7 +2068,32 @@ impl Render for Portal {
                 )
             })
             .flatten();
-        let split = width > 880.;
+        let height = f32::from(window.viewport_size().height);
+        let capture_requested = self.setting_value("frameGenerationBackend") as u32
+            >= next_boost_fg::FIRST_EXTERNAL
+            && self.setting_value("multiplier") > 1.;
+        self.player_rect = (player
+            && self.pip_tick.is_some()
+            && !self.fullscreen
+            && !capture_requested
+            && self.next_boost_fg.pid().is_none())
+        .then(|| PipRect::for_player(width as i32, height as i32))
+        .flatten();
+        let waiting = page == Page::Stream && self.status == 1;
+        let compact = width <= 1140.;
+        let split = width >= 820.;
+        let sidebar_width = if compact {
+            COMPACT_SIDEBAR
+        } else {
+            DESKTOP_SIDEBAR
+        };
+        let inset = if compact {
+            32.
+        } else {
+            (width * 0.042).clamp(24., 56.)
+        };
+        let workspace_width = width - if player { 0. } else { sidebar_width };
+        let gutter = inset + ((workspace_width - 1040.) / 2.).max(0.);
         let mut col = div()
             .id(("content", page as usize))
             .min_w_0()
@@ -1937,16 +2108,16 @@ impl Render for Portal {
             })
             .flex()
             .flex_col()
-            .px(px((width * 0.032).clamp(18., 44.)))
-            .pt(px((width * 0.036).clamp(24., 48.)))
-            .pb(px(72.));
+            .px(px(gutter))
+            .pt(px(if compact || height <= 740. { 24. } else { 40. }))
+            .pb(px(if compact || height <= 740. { 32. } else { 48. }));
         let (title, intro) = match page {
             Page::Session => (
-                "Remote Play",
+                "Remote Play.",
                 "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
             ),
             Page::Quality => (
-                "Qualidade de imagem",
+                "Filtros e Upscale",
                 "Ajuste antisserrilhamento, upscale, HDR e filtros de pós-processamento.",
             ),
             Page::Dlss => (
@@ -1969,7 +2140,7 @@ impl Render for Portal {
                 title,
                 intro,
                 width,
-                matches!(page, Page::Quality | Page::Dlss),
+                matches!(page, Page::Quality | Page::Dlss | Page::FrameGen),
                 match page {
                     Page::Quality => Some(ResetScope::Filters),
                     Page::Dlss => Some(ResetScope::Dlss),
@@ -1996,25 +2167,17 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .max_w(px(960.))
-                        .child(self.console_card(cx))
-                        .child(self.streaming_card(split, cx).mt(px(32.))),
+                        .child(self.console_card(width, compact, height <= 740., cx))
+                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.overview_footer(cx)),
                 );
             }
             Page::Stream => {
-                if self.status == 1 {
-                    col = col.child(self.page_header(
-                        if session == chrome::Session::Reopening {
-                            "Reconectando ao PS5…"
-                        } else {
-                            "Conectando ao PS5…"
-                        },
-                        "A imagem aparece assim que o console iniciar a transmissão.",
-                        width,
-                        false,
-                        None,
-                        cx,
-                    ));
+                if waiting {
+                    col = col
+                        .items_center()
+                        .justify_center()
+                        .child(self.connection_wait(session, cx));
                 } else if !live {
                     if !self.local_preview && session == chrome::Session::Failed {
                         col = col.child(self.page_header(
@@ -2027,8 +2190,9 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(cx))
-                        .child(self.streaming_card(split, cx).mt(px(32.)));
+                        .child(self.console_card(width, compact, height <= 740., cx))
+                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.overview_footer(cx));
                 }
             }
             Page::Network => col = col.child(self.network_page(split, cx)),
@@ -2049,7 +2213,9 @@ impl Render for Portal {
                         )),
                 ));
             }
-            Page::Quality | Page::Dlss if !self.quality_query.trim().is_empty() => {
+            Page::Quality | Page::Dlss | Page::FrameGen
+                if !self.quality_query.trim().is_empty() =>
+            {
                 col = col.child(self.search_results(page, cx))
             }
             Page::Quality => col = col.child(self.filters_page(split, cx)),
@@ -2063,14 +2229,21 @@ impl Render for Portal {
             .size_full()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
-            .font_family("Instrument Sans")
+            .font(typography::body_font())
+            .text_size(px(16.))
+            .line_height(relative(1.5))
             .child(
                 div()
                     .size_full()
                     .flex()
-                    .when(!player, |row| row.child(self.navigation(page, cx)))
+                    .when(!player && !waiting, |row| {
+                        row.child(self.navigation(page, compact, cx))
+                    })
                     .child(col.opacity(self.chrome.content_opacity())),
             )
+            .when(self.player_rect.is_some(), |root| {
+                root.child(self.playback_chrome(cx))
+            })
             .when_some(
                 self.pip_rect
                     .filter(|_| !dialog && self.presentation.shows_video(self.status)),
@@ -2089,10 +2262,23 @@ fn main() {
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     Application::new().with_assets(dashboard::Assets).run(|cx| {
         cx.text_system()
-            .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
-                "../assets/InstrumentSans.ttf"
-            ))])
-            .expect("carregar Instrument Sans");
+            .add_fonts(vec![
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-400.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-700.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-520.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-560.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-620.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-650.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-660.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-680.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-700.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-740.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-780.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-800.ttf")),
+            ])
+            .expect("carregar fontes do PSFlow");
 
         let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
         let main = cx

@@ -123,6 +123,7 @@ pub(super) fn return_panel_focus(panel: isize, owner: isize) {
 }
 
 pub(super) type PipTick = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, bool) -> i32;
+pub(super) type PlaybackPause = unsafe extern "C" fn(*mut c_void, bool) -> bool;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -133,16 +134,35 @@ unsafe extern "system" {
     ) -> Option<unsafe extern "system" fn()>;
 }
 
-pub(super) fn pip_tick() -> Option<PipTick> {
-    let name: Vec<u16> = "portal_media.dll".encode_utf16().chain([0]).collect();
+fn media_symbol(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn()> {
+    let dll: Vec<u16> = "portal_media.dll".encode_utf16().chain([0]).collect();
     unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
+        let module = GetModuleHandleW(dll.as_ptr());
         if module.is_null() {
             return None;
         }
-        GetProcAddress(module, c"portal_tick_rect".as_ptr())
-            .map(|symbol| std::mem::transmute::<unsafe extern "system" fn(), PipTick>(symbol))
+        GetProcAddress(module, name.as_ptr())
     }
+}
+
+pub(super) fn pip_tick() -> Option<PipTick> {
+    media_symbol(c"portal_tick_rect").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), PipTick>(symbol)
+    })
+}
+
+pub(super) type PanelStage = unsafe extern "C" fn(*mut c_void, bool, i32, i32, i32, i32);
+
+pub(super) fn panel_stage() -> Option<PanelStage> {
+    media_symbol(c"portal_panel_stage").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), PanelStage>(symbol)
+    })
+}
+
+pub(super) fn playback_pause() -> Option<PlaybackPause> {
+    media_symbol(c"portal_pause").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), PlaybackPause>(symbol)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +199,18 @@ pub(super) struct PipRect {
 }
 
 impl PipRect {
+    pub(super) const PLAYER_HEADER: i32 = 67;
+    pub(super) const PLAYER_FOOTER: i32 = 65;
+
+    pub(super) fn for_player(width: i32, height: i32) -> Option<Self> {
+        (width > 0 && height > Self::PLAYER_HEADER + Self::PLAYER_FOOTER).then_some(Self {
+            x: 0,
+            y: Self::PLAYER_HEADER,
+            width,
+            height: height - Self::PLAYER_HEADER - Self::PLAYER_FOOTER,
+        })
+    }
+
     pub(super) const MARGIN: i32 = 24;
     pub(super) const FOOTER: i32 = 44;
     pub(super) const BORDER: i32 = 1;
