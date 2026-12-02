@@ -1272,7 +1272,11 @@ impl Portal {
             if !reversing {
                 self.popup_motion.set_popup(false, false, now);
             }
-            self.popup_motion.set_popup(true, self.chrome.pointer_input() && chrome::animations_enabled(), now);
+            self.popup_motion.set_popup(
+                true,
+                self.chrome.pointer_input() && chrome::animations_enabled(),
+                now,
+            );
             self.menu = Some(chrome::Menu {
                 spec,
                 cursor,
@@ -1281,7 +1285,6 @@ impl Portal {
                 scroll,
             });
             self.menu_focus.focus(window);
-
         }
         cx.notify();
     }
@@ -1289,7 +1292,11 @@ impl Portal {
     fn close_menu(&mut self, window: &mut Window, restore_focus: bool) {
         if let Some(menu) = self.menu.take() {
             let now = std::time::Instant::now();
-            self.popup_motion.set_popup(false, self.chrome.pointer_input() && chrome::animations_enabled(), now);
+            self.popup_motion.set_popup(
+                false,
+                self.chrome.pointer_input() && chrome::animations_enabled(),
+                now,
+            );
             if restore_focus && menu.window == Window::window_handle(window) {
                 menu.trigger.focus(window);
             }

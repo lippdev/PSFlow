@@ -311,9 +311,11 @@ impl Portal {
             .as_ref()
             .filter(|menu| menu.spec == spec && (menu.window != self.main_window.into()) == quick);
         let interactive = open.is_some();
-        let painted = open.or_else(|| self.closing_menu.as_ref().filter(|menu| {
-            menu.spec == spec && (menu.window != self.main_window.into()) == quick
-        }));
+        let painted = open.or_else(|| {
+            self.closing_menu.as_ref().filter(|menu| {
+                menu.spec == spec && (menu.window != self.main_window.into()) == quick
+            })
+        });
         let progress = self.popup_motion.value(std::time::Instant::now());
         let open_chevron = interactive;
         let trigger = trigger.gap(px(8.)).child(
@@ -369,14 +371,17 @@ impl Portal {
             .gap(px(if bitrate { 4. } else { 0. }))
             .opacity(progress)
             .shadow_lg()
-            .when(interactive, |menu| menu.occlude()
-                .on_mouse_down_out(cx.listener(move |p, event: &MouseDownEvent, w, cx| {
-                    if !outside.get().contains(&event.position) {
-                        p.chrome.input(true);
-                        p.close_menu(w, false);
-                        cx.notify();
-                    }
-                })))
+            .when(interactive, |menu| {
+                menu.occlude().on_mouse_down_out(cx.listener(
+                    move |p, event: &MouseDownEvent, w, cx| {
+                        if !outside.get().contains(&event.position) {
+                            p.chrome.input(true);
+                            p.close_menu(w, false);
+                            cx.notify();
+                        }
+                    },
+                ))
+            })
             .when(bitrate, |menu| {
                 menu.child(
                     div()
@@ -453,7 +458,9 @@ impl Portal {
             })
             .rounded_md()
             .when(checked, |d| d.bg(rgb(0x38393d)))
-            .when(interactive, |d| d.hover(|d| d.bg(rgb(BUTTON_HOVER))).cursor_pointer())
+            .when(interactive, |d| {
+                d.hover(|d| d.bg(rgb(BUTTON_HOVER))).cursor_pointer()
+            })
             .text_size(px(13.5))
             .font_weight(if checked {
                 FontWeight::SEMIBOLD
@@ -462,10 +469,12 @@ impl Portal {
             })
             .child(div().min_w_0().child(label.into()))
             .when(checked, |d| d.child(icon("Check.svg", TEXT)))
-            .when(interactive, |row| row.on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
-                p.chrome.input(!event.is_keyboard());
-                p.act(action, w, cx);
-            })))
+            .when(interactive, |row| {
+                row.on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
+                    p.chrome.input(!event.is_keyboard());
+                    p.act(action, w, cx);
+                }))
+            })
     }
 
     fn player_pill(value: impl Into<SharedString>, color: Option<u32>) -> Div {

@@ -326,12 +326,25 @@ impl ReversibleMotion {
                 1.
             };
             self.duration = duration.mul_f32(self.shortening);
-            self.progress = Tween { from, target, since: now };
+            self.progress = Tween {
+                from,
+                target,
+                since: now,
+            };
         }
     }
 
     pub(super) fn set_open(&mut self, open: bool, animate: bool, now: Instant) {
-        self.set(open, animate, now, if open { DRAWER } else { Duration::from_millis(170) });
+        self.set(
+            open,
+            animate,
+            now,
+            if open {
+                DRAWER
+            } else {
+                Duration::from_millis(170)
+            },
+        );
     }
 
     pub(super) fn set_popup(&mut self, open: bool, animate: bool, now: Instant) {
@@ -347,7 +360,11 @@ impl ReversibleMotion {
     }
 
     pub(super) fn value(&self, now: Instant) -> f32 {
-        if self.active(now) { self.progress.value(now, self.duration) } else { self.progress.target }
+        if self.active(now) {
+            self.progress.value(now, self.duration)
+        } else {
+            self.progress.target
+        }
     }
 }
 
