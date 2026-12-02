@@ -482,6 +482,53 @@ impl Portal {
             .child(value.into())
     }
 
+    pub(super) fn connection_wait(&self, session: chrome::Session, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(icon("Gamepad2.svg", TEXT).size(px(32.)))
+            .child(div().font_family(DISPLAY_FONT).text_size(px(30.)).font_weight(FontWeight::BOLD)
+                .child(if session == chrome::Session::Reopening {
+                    "Reconectando ao PS5…"
+                } else {
+                    "Conectando ao PS5…"
+                }))
+            .child(div().text_color(rgb(MUTED))
+                .child("A imagem aparece assim que o console iniciar a transmissão."))
+            .child(Self::button(9100, "Cancelar", Action::Stop, cx))
+    }
+
+    pub(super) fn playback_chrome(&self, cx: &Context<Self>) -> Div {
+        let bar = || div().absolute().left_0().right_0().flex().items_center()
+            .justify_between().px_6().gap_3().bg(rgb(0x141519)).border_color(rgb(BORDER));
+        let button = |id, label, glyph, action| Self::button_base(id, action, cx).gap_2()
+            .child(icon(glyph, TEXT)).child(label);
+        let (status, color) = self.connection_status();
+        div().absolute().inset_0()
+            .child(bar().top_0().h(px(PipRect::PLAYER_HEADER as f32)).border_b_1()
+                .child(div().flex().items_center().gap_3()
+                    .child(img(BRAND_MARK.with(Clone::clone)).size(px(32.)).object_fit(ObjectFit::Contain))
+                    .child(div().flex().flex_col()
+                        .child(div().font_weight(FontWeight::SEMIBOLD)
+                            .child(if self.local_preview { "Vídeo local" } else { "PlayStation 5" }))
+                        .child(div().text_sm().text_color(rgb(MUTED))
+                            .child(if self.local_preview { "Teste de reprodução" } else { "Remote Play · PS5" }))))
+                .child(button(91_020, if self.local_preview { "Encerrar vídeo" } else { "Desconectar" },
+                    "Power.svg", Action::Stop)))
+            .child(bar().bottom_0().h(px(PipRect::PLAYER_FOOTER as f32)).border_t_1()
+                .child(div().flex().items_center().gap_3()
+                    .child(Self::inline_status(status, color))
+                    .when_some(player::motion_metric(self.next_boost_fg.final_fps, &self.next_boost_fg.status), |d, fps| {
+                        d.child(Self::player_pill(fps, None))
+                    }))
+                .child(div().flex().items_center().gap_2()
+                    .child(button(91_021, "Ajustes rápidos · F10", "Settings2.svg", Action::OpenQuick))
+                    .child(button(91_022, "PiP · F9", "PictureInPicture2.svg", Action::TogglePip))
+                    .child(button(91_023, "Tela cheia · F11", "Maximize.svg", Action::Fullscreen))))
+    }
+
     pub(super) fn quick_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let pip_blocked = self.next_boost_blocks_pip();
         let measured_fps =
