@@ -2,8 +2,8 @@ use super::*;
 use std::borrow::Cow;
 
 const NR_PRIMARY: &[&str] = &["nrLayers[0].sizePolicy", "nrLayers[0].model.intensity"];
-const NESTED_NAV_HEIGHT: f32 = 38.;
-const NESTED_NAV_GAP: f32 = 3.;
+const NESTED_NAV_HEIGHT: f32 = 36.;
+const NESTED_NAV_GAP: f32 = 4.;
 
 fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
     (min + ((max - min) * ratio.clamp(0., 1.) / step).round() * step).clamp(min, max)
@@ -362,6 +362,7 @@ impl Portal {
                 deferred(chrome::MenuAnchor {
                     menu: Some(menu),
                     trigger: trigger_bounds,
+                    keep_all_visible: bitrate,
                     minimum: size(
                         px(if bitrate { 188. } else { 184. }),
                         px(row_height * spec.len() as f32 + if bitrate { 76. } else { 10. }),
@@ -514,7 +515,8 @@ impl Portal {
             .flex()
             .flex_col()
             .tab_group()
-            .bg(rgb(0x101218))
+            .w(px(QUICK_WIDTH as f32))
+            .bg(rgb(PANEL))
             .border_r_1()
             .border_color(rgb(CONTROL_BORDER))
             .child(
@@ -579,6 +581,7 @@ impl Portal {
                         }
                     }))
                     .child(stats)
+                    .when(!self.local_preview, |d| d.child(card("Transmissão", self.bitrate_control(true, cx))))
                     .child(card("Frame Generation", frame_gen))
                     .when(measured_fps.is_none(), |d| {
                         d.child(self.effect_health(true))
@@ -1807,7 +1810,7 @@ impl Portal {
     }
 
     pub(super) fn navigation(&mut self, page: Page, compact: bool, cx: &Context<Self>) -> Div {
-        let marker = self.chrome.nav_marker(
+        let marker = self.chrome.nav_marker(0,
             [Page::Quality, Page::Dlss, Page::FrameGen]
                 .iter()
                 .position(|&item| item == page)
@@ -1896,7 +1899,16 @@ impl Portal {
                 }),
             );
         }
+        let marker = self.chrome.nav_marker(1, match page {
+            Page::Session => Some(10.),
+            Page::Quality | Page::Dlss | Page::FrameGen => Some(94. + (page as usize - Page::Quality as usize) as f32 * (NESTED_NAV_HEIGHT + NESTED_NAV_GAP)),
+            Page::Network | Page::About => Some(218.),
+            _ => None,
+        });
         let nav = div()
+            .relative()
+            .when_some(marker, |d, top| d.child(div().absolute()
+                .left_0().top(top).w(px(2.)).h(px(20.)).rounded_full().bg(rgb(TEXT))))
             .flex()
             .flex_col()
             .gap_1()
@@ -1931,7 +1943,7 @@ impl Portal {
                 cx,
             ));
         let mut rail = div()
-            .w(px(if compact { 232. } else { 252. }))
+            .w(px(if compact { COMPACT_SIDEBAR } else { DESKTOP_SIDEBAR }))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -2084,20 +2096,24 @@ impl Portal {
                 Action::Page(Page::Pair), cx)))
     }
 
-    pub(super) fn streaming_card(&self, split: bool, compact: bool, cx: &Context<Self>) -> Div {
-        let mut bitrate =
-            Self::setting_row("Bitrate", "Limite de dados da transmissão na rede local.");
+    fn bitrate_control(&self, quick: bool, cx: &Context<Self>) -> AnyElement {
         let trigger = Self::button_base(6, Action::OpenMenu(chrome::MenuSpec::Bitrate), cx)
             .child(format!("{} Mbps", self.bitrate))
-            .track_focus(&self.bitrate_focus)
+            .when(!quick, |d| d.track_focus(&self.bitrate_focus))
             .focus(|d| d.shadow(chrome::focus_ring()))
             .min_w(px(126.))
             .justify_between();
         let selected = BITRATES.iter().position(|value| *value == self.bitrate).unwrap_or(0);
-        bitrate = bitrate.child(self.select_menu(
+        self.select_menu(
             trigger, chrome::MenuSpec::Bitrate, selected,
-            BITRATES.into_iter().map(|value| format!("{value} Mbps")), false, cx,
-        ));
+            BITRATES.into_iter().map(|value| format!("{value} Mbps")), quick, cx,
+        )
+    }
+
+    pub(super) fn streaming_card(&self, split: bool, compact: bool, cx: &Context<Self>) -> Div {
+        let mut bitrate =
+            Self::setting_row("Bitrate", "Limite de dados da transmissão na rede local.");
+        bitrate = bitrate.child(self.bitrate_control(false, cx));
 
         let controls = div().flex().flex_col().child(bitrate.relative());
         let controls = [

@@ -21,7 +21,9 @@ const ACCENT_HOVER: u32 = 0xe4e5ea;
 const BORDER: u32 = 0x26282f;
 const CONTROL_BORDER: u32 = 0x3a3d46;
 const FOCUS: u32 = 0xffffff;
-const QUICK_WIDTH: i32 = 320;
+const QUICK_WIDTH: i32 = 352;
+const COMPACT_SIDEBAR: f32 = 232.;
+const DESKTOP_SIDEBAR: f32 = 252.;
 const EDGE: i32 = 12;
 const DISPLAY_FONT: &str = "PSFlow Bricolage";
 const BODY_FONT: &str = "PSFlow Source Sans";
@@ -292,7 +294,7 @@ impl Portal {
                                     p.leave_at
                                         .get_or_insert_with(std::time::Instant::now)
                                         .elapsed()
-                                        < Duration::from_millis(if pip_notice { 5000 } else { 650 })
+                                        < Duration::from_millis(if pip_notice { 5000 } else { 260 })
                                 } else {
                                     p.leave_at = None;
                                     p.quick_open
@@ -302,7 +304,8 @@ impl Portal {
                                 p.previous_x = x;
                                 if open != p.quick_open {
                                     p.quick_open = open;
-                                    p.quick_reveal = open.then(std::time::Instant::now);
+                                    p.quick_reveal = (open && chrome::animations_enabled())
+                                        .then(std::time::Instant::now);
                                     if !open && pip_notice {
                                         p.notice.clear();
                                     }
@@ -329,7 +332,9 @@ impl Portal {
                                     && (p.quick_open
                                         || !p.feedback_text.is_empty()
                                         || p.next_boost_fg.final_fps.is_some()),
-                                if !p.quick_open && p.feedback_text.is_empty() {
+                                if p.quick_open {
+                                    chrome::sidebar_width(p.quick_reveal, std::time::Instant::now())
+                                } else if p.feedback_text.is_empty() {
                                     100
                                 } else {
                                     QUICK_WIDTH
@@ -337,13 +342,7 @@ impl Portal {
                                 if !p.quick_open { 48 } else { 0 },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
                             );
-                            let sidebar = if playing && p.pinned {
-                                QUICK_WIDTH
-                            } else if playing {
-                                0
-                            } else {
-                                SIDEBAR
-                            };
+                            let sidebar = if playing && p.pinned { QUICK_WIDTH } else { 0 };
                             let show = p.presentation.shows_video(p.status);
                             let state = unsafe {
                                 if let (Presentation::Pip, Some(tick)) =
@@ -1339,7 +1338,7 @@ impl Portal {
             return;
         }
         if !self.page.is_dialog() {
-            if matches!(self.page, Page::Quality | Page::Dlss)
+            if matches!(self.page, Page::Quality | Page::Dlss | Page::FrameGen)
                 && self.search_focus.is_focused(window)
             {
                 match k.key.as_str() {
@@ -1879,7 +1878,7 @@ impl Render for Portal {
             let (opacity, active) = chrome::sidebar_opacity(
                 reveal,
                 std::time::Instant::now(),
-                reveal.is_some() && chrome::animations_enabled(),
+                reveal.is_some(),
             );
             if active {
                 window.request_animation_frame();
@@ -1891,7 +1890,8 @@ impl Render for Portal {
                 .track_focus(&self.quick_focus)
                 .size_full()
                 .font_family(BODY_FONT)
-                .bg(rgb(BACKGROUND))
+                .bg(rgb(PANEL))
+                .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
                 .when(
@@ -1965,7 +1965,7 @@ impl Render for Portal {
         let height = f32::from(window.viewport_size().height);
         let compact = width <= 1140.;
         let split = width >= 820.;
-        let sidebar_width = if compact { 232. } else { 252. };
+        let sidebar_width = if compact { COMPACT_SIDEBAR } else { DESKTOP_SIDEBAR };
         let inset = if compact { 32. } else { (width * 0.042).clamp(24., 56.) };
         let workspace_width = width - if player { 0. } else { sidebar_width };
         let gutter = inset + ((workspace_width - 1040.) / 2.).max(0.);
@@ -2073,8 +2073,9 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(cx))
-                        .child(self.streaming_card(split, cx).mt(px(32.)));
+                        .child(self.console_card(compact, height <= 740., cx))
+                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.overview_footer(cx));
                 }
             }
             Page::Network => col = col.child(self.network_page(split, cx)),

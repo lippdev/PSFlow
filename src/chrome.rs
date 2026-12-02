@@ -10,8 +10,10 @@ use std::{
 };
 
 const TOGGLE: Duration = Duration::from_millis(135);
-const NAV: Duration = Duration::from_millis(145);
-const CONTENT: Duration = Duration::from_millis(120);
+const NAV: Duration = Duration::from_millis(180);
+const DRAWER: Duration = Duration::from_millis(240);
+const POPUP: Duration = Duration::from_millis(180);
+const CONTENT: Duration = Duration::from_millis(240);
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -162,6 +164,7 @@ pub(super) struct MenuAnchor {
     pub(super) menu: Option<Stateful<Div>>,
     pub(super) trigger: std::rc::Rc<Cell<Bounds<Pixels>>>,
     pub(super) minimum: Size<Pixels>,
+    pub(super) keep_all_visible: bool,
 }
 
 impl IntoElement for MenuAnchor {
@@ -208,7 +211,7 @@ impl Element for MenuAnchor {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let trigger = self.trigger.get();
-        let bounds = menu_bounds(
+        let mut bounds = menu_bounds(
             trigger,
             size(
                 self.minimum.width.max(trigger.size.width),
@@ -216,6 +219,18 @@ impl Element for MenuAnchor {
             ),
             window.viewport_size(),
         );
+        if self.keep_all_visible {
+            let viewport = window.viewport_size();
+            let margin = px(8.);
+            let height = self.minimum.height.min((viewport.height - margin * 2.).max(px(0.)));
+            let below = trigger.bottom() + margin;
+            let above = trigger.top() - margin - height;
+            let opens_above = below + height > viewport.height
+                && trigger.top() > viewport.height - trigger.bottom();
+            bounds.size.height = height;
+            bounds.origin.y = (if opens_above { above } else { below })
+                .clamp(margin, (viewport.height - height - margin).max(margin));
+        }
         let mut menu = self
             .menu
             .take()?
@@ -257,10 +272,18 @@ pub(super) fn sidebar_opacity(reveal: Option<Instant>, now: Instant, enabled: bo
             target: 1.,
             since,
         };
-        (tween.value(now, CONTENT), tween.active(now, CONTENT))
+        (tween.value(now, DRAWER), tween.active(now, DRAWER))
     } else {
         (1., false)
     }
+}
+
+pub(super) fn sidebar_width(reveal: Option<Instant>, now: Instant) -> i32 {
+    let Some(since) = reveal else {
+        return super::QUICK_WIDTH;
+    };
+    (Tween { from: 1., target: super::QUICK_WIDTH as f32, since }.value(now, DRAWER))
+        .round() as i32
 }
 
 pub(super) struct Motion {
@@ -270,7 +293,7 @@ pub(super) struct Motion {
     active: Cell<bool>,
     content: Tween,
     popup: Tween,
-    nav: Option<Tween>,
+    nav: [Option<Tween>; 2],
     switches: RefCell<BTreeMap<usize, Tween>>,
 }
 
@@ -284,7 +307,7 @@ impl Default for Motion {
             active: Cell::new(false),
             content: Tween::at(1., now),
             popup: Tween::at(1., now),
-            nav: None,
+            nav: [None; 2],
             switches: RefCell::default(),
         }
     }
@@ -302,7 +325,7 @@ impl Motion {
         if !enabled {
             self.content = Tween::at(1., self.now);
             self.popup = Tween::at(1., self.now);
-            self.nav = None;
+            self.nav = [None; 2];
             self.switches.get_mut().clear();
         }
     }
@@ -329,7 +352,7 @@ impl Motion {
 
     pub(super) fn open_popup(&mut self) {
         self.now = Instant::now();
-        self.popup = self.entrance(self.popup, 0.9, CONTENT, self.pointer);
+        self.popup = self.entrance(self.popup, 0.25, POPUP, self.pointer);
     }
 
     pub(super) fn close_popup(&mut self) {
@@ -348,12 +371,12 @@ impl Motion {
     }
 
     pub(super) fn popup_opacity(&self) -> f32 {
-        self.sample(self.popup, CONTENT)
+        self.sample(self.popup, POPUP)
     }
 
-    pub(super) fn nav_marker(&mut self, target: Option<f32>) -> Option<Pixels> {
-        self.nav = target.map(|target| {
-            let mut marker = self.nav.unwrap_or_else(|| Tween::at(target, self.now));
+    pub(super) fn nav_marker(&mut self, rail: usize, target: Option<f32>) -> Option<Pixels> {
+        self.nav[rail] = target.map(|target| {
+            let mut marker = self.nav[rail].unwrap_or_else(|| Tween::at(target, self.now));
             if self.enabled && self.pointer {
                 marker.retarget(target, self.now, NAV);
                 marker
@@ -361,7 +384,7 @@ impl Motion {
                 Tween::at(target, self.now)
             }
         });
-        self.nav.map(|marker| px(self.sample(marker, NAV)))
+        self.nav[rail].map(|marker| px(self.sample(marker, NAV)))
     }
 
     pub(super) fn toggle_offset(&self, id: usize, enabled: bool) -> Pixels {
@@ -466,9 +489,9 @@ mod tests {
     fn sidebar_motion_is_visual_only_and_interrupts_immediately() {
         let now = Instant::now();
         assert_eq!(sidebar_opacity(Some(now), now, true), (0.88, true));
-        let (middle, active) = sidebar_opacity(Some(now), now + CONTENT / 2, true);
+        let (middle, active) = sidebar_opacity(Some(now), now + DRAWER / 2, true);
         assert!(active && middle > 0.88 && middle < 1.);
-        assert_eq!(sidebar_opacity(Some(now), now + CONTENT, true), (1., false));
+        assert_eq!(sidebar_opacity(Some(now), now + DRAWER, true), (1., false));
         assert_eq!(sidebar_opacity(Some(now), now, false), (1., false));
         assert_eq!(sidebar_opacity(None, now, true), (1., false));
     }
