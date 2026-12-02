@@ -1455,7 +1455,7 @@ impl Portal {
             | Action::Login
             | Action::Pair
             | Action::ContinuePair
-            | Action::Page(Page::Pair) => (ACCENT, ACCENT_HOVER),
+            | Action::Page(Page::Pair | Page::Stream) => (ACCENT, ACCENT_HOVER),
             Action::Page(Page::Session | Page::Quality) | Action::Scan => (PANEL, BUTTON),
             _ => (BUTTON, BUTTON_HOVER),
         };

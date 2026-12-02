@@ -2051,7 +2051,6 @@ impl Portal {
         let actions = div().flex().flex_wrap().items_center().gap_3().mt_6()
             .child(Self::button_base(0, action, cx).h(px(40.)).gap_2()
                 .text_color(rgb(ACCENT_INK)).bg(rgb(ACCENT))
-                .hover(|d| d.bg(rgb(ACCENT_HOVER)))
                 .child(icon(glyph, ACCENT_INK)).child(primary))
             .when_some(secondary, |d, (label, action)| {
                 d.child(Self::button_base(1, action, cx).h(px(40.)).gap_2()
