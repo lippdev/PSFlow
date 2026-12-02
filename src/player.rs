@@ -151,6 +151,14 @@ pub(super) fn pip_tick() -> Option<PipTick> {
     })
 }
 
+pub(super) type PanelStage = unsafe extern "C" fn(*mut c_void, bool, i32, i32, i32, i32);
+
+pub(super) fn panel_stage() -> Option<PanelStage> {
+    media_symbol(c"portal_panel_stage").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), PanelStage>(symbol)
+    })
+}
+
 pub(super) fn playback_pause() -> Option<PlaybackPause> {
     media_symbol(c"portal_pause").map(|symbol| unsafe {
         std::mem::transmute::<unsafe extern "system" fn(), PlaybackPause>(symbol)

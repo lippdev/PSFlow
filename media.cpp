@@ -17,6 +17,7 @@ struct Player {
     ULONGLONG lastSample=0;
     uint64_t loginPinRequest=0;
     bool panelWanted=false, panelToast=false;
+    int panelTop=0, panelBottom=0;
     engine::EngineController engine;
     engine::EnhancementSettings quality;
     remoteplay::ControllerInput pad;
@@ -107,7 +108,9 @@ API void portal_attach_panel(Player* p,HWND panel){
     SetWindowTextW(panel,L"PSFlow - Ajustes rápidos");
     SetWindowPos(panel,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_HIDEWINDOW);
 }
-API void portal_panel(Player* p,bool wanted,int width,int height){
+API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,int bottom){
+    p->panelTop=top;
+    p->panelBottom=bottom;
     if(!p->panel)return;
     const bool toast=height==48;
     if(toast!=p->panelToast){
@@ -129,8 +132,10 @@ API void portal_panel(Player* p,bool wanted,int width,int height){
     const int dpi=GetDpiForWindow(p->parent);
     auto scale=[dpi](int v){return MulDiv(v,dpi,96);};
     int w=std::clamp<int>(scale(width),1,std::max<LONG>(1,client.right));
-    int h=std::max<LONG>(1,toast?std::min<LONG>(scale(height),client.bottom):client.bottom);
-    int x=origin.x, y=origin.y;
+    const int stageTop=scale(top);
+    const int stageHeight=client.bottom-stageTop-scale(bottom);
+    const int h=std::max(1,toast?std::min(scale(height),stageHeight):stageHeight);
+    const int x=origin.x, y=origin.y+stageTop;
     GetWindowRect(p->panel,&old);
     bool resized=old.right-old.left!=w||old.bottom-old.top!=h;
     bool raise=!visible;
@@ -139,6 +144,9 @@ API void portal_panel(Player* p,bool wanted,int width,int height){
     if((raise||resized||old.left!=x||old.top!=y) &&
        !SetWindowPos(p->panel,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|(raise?0:SWP_NOZORDER)))return;
     if(!visible)ShowWindow(p->panel,SW_SHOWNA);
+}
+API void portal_panel(Player* p,bool wanted,int width,int height){
+    portal_panel_stage(p,wanted,width,height,0,0);
 }
 API HWND portal_capture_window(Player* p){
     return p->detached && IsWindowVisible(p->video) && !IsIconic(p->parent) ? p->video : nullptr;
@@ -163,7 +171,9 @@ API int portal_pointer_x(Player* p){
     if((front!=p->parent && front!=p->video && front!=p->panel) || IsIconic(p->parent) ||
        !GetCursorPos(&pt) || !ScreenToClient(p->parent,&pt) || !GetClientRect(p->parent,&r) ||
        !PtInRect(&r,pt))return -1;
-    return MulDiv(pt.x,96,GetDpiForWindow(p->parent));
+    const int dpi=GetDpiForWindow(p->parent);
+    if(pt.y<MulDiv(p->panelTop,dpi,96)||pt.y>=r.bottom-MulDiv(p->panelBottom,dpi,96))return -1;
+    return MulDiv(pt.x,96,dpi);
 }
 struct VideoViewport {int x,y,width,height;};
 static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport* viewport){

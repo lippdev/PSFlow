@@ -284,6 +284,7 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
+        let panel_stage = player::panel_stage();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -357,6 +358,7 @@ impl Portal {
                                 },
                                 if drawer_visible { 0 } else { 48 },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
+                                p.player_rect.is_some(),
                             );
                             let sidebar = if playing && p.pinned { QUICK_WIDTH } else { 0 };
                             let show = p.presentation.shows_video(p.status);
@@ -468,8 +470,19 @@ impl Portal {
                 else {
                     break;
                 };
-                if let Some((media, show, width, height, focus)) = panel {
-                    unsafe { portal_panel(media.0, show, width, height) };
+                if let Some((media, show, width, height, focus, in_stage)) = panel {
+                    unsafe {
+                        if let Some(panel_stage) = panel_stage {
+                            let (top, bottom) = if in_stage {
+                                (PipRect::PLAYER_HEADER, PipRect::PLAYER_FOOTER)
+                            } else {
+                                (0, 0)
+                            };
+                            panel_stage(media.0, show, width, height, top, bottom);
+                        } else {
+                            portal_panel(media.0, show, width, height);
+                        }
+                    };
                     if let Some(panel) = focus
                         && player::finish_panel_focus_request(panel, hwnd.hwnd.get())
                     {
