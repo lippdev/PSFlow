@@ -11,17 +11,46 @@ fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
 
 pub(super) struct Assets;
 
+const ICONS: &[(&str, &[u8])] = &[
+    ("House.svg", include_bytes!("../assets/House.svg")),
+    ("SlidersHorizontal.svg", include_bytes!("../assets/SlidersHorizontal.svg")),
+    ("Sparkles.svg", include_bytes!("../assets/Sparkles.svg")),
+    ("Layers3.svg", include_bytes!("../assets/Layers3.svg")),
+    ("Settings2.svg", include_bytes!("../assets/Settings2.svg")),
+    ("Gamepad2.svg", include_bytes!("../assets/Gamepad2.svg")),
+    ("Play.svg", include_bytes!("../assets/Play.svg")),
+    ("Power.svg", include_bytes!("../assets/Power.svg")),
+    ("Film.svg", include_bytes!("../assets/Film.svg")),
+    ("Search.svg", include_bytes!("../assets/Search.svg")),
+    ("ChevronRight.svg", include_bytes!("../assets/ChevronRight.svg")),
+    ("ChevronDown.svg", include_bytes!("../assets/ChevronDown.svg")),
+    ("X.svg", include_bytes!("../assets/X.svg")),
+    ("Pin.svg", include_bytes!("../assets/Pin.svg")),
+    ("Maximize.svg", include_bytes!("../assets/Maximize.svg")),
+    ("PictureInPicture2.svg", include_bytes!("../assets/PictureInPicture2.svg")),
+    ("Check.svg", include_bytes!("../assets/Check.svg")),
+    ("dualsense.svg", include_bytes!("../assets/dualsense.svg")),
+];
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(match path {
-            "dualsense.svg" => Some(Cow::Borrowed(include_bytes!("../assets/dualsense.svg"))),
-            _ => None,
-        })
+        Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, data)| Cow::Borrowed(*data)))
     }
 
     fn list(&self, _: &str) -> Result<Vec<SharedString>> {
-        Ok(vec!["dualsense.svg".into()])
+        Ok(ICONS.iter().map(|(name, _)| (*name).into()).collect())
     }
+}
+
+fn icon(path: &'static str, color: u32) -> Svg {
+    svg().path(path).size(px(16.)).flex_shrink_0().text_color(rgb(color))
+}
+
+thread_local! {
+    static BRAND_MARK: std::sync::Arc<Image> = std::sync::Arc::new(Image::from_bytes(
+        ImageFormat::Png, include_bytes!("../assets/psflow-logo.png").to_vec()));
+    static CONSOLE_ART: std::sync::Arc<Image> = std::sync::Arc::new(Image::from_bytes(
+        ImageFormat::Png, include_bytes!("../assets/console-ascii.png").to_vec()));
 }
 
 impl Portal {
@@ -38,17 +67,18 @@ impl Portal {
             .min_w_0()
             .child(
                 div()
-                    .text_size(px((width * 0.025).clamp(26., 32.)))
-                    .line_height(px(35.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_family(DISPLAY_FONT)
+                    .text_size(px(if title == "Remote Play." { if width <= 1140. { 39. } else { (width * 0.036).clamp(39., 49.) } } else { (width * 0.035).clamp(31., 39.) }))
+                    .line_height(px(if title == "Remote Play." && width > 1140. { 55. } else { 44. }))
+                    .font_weight(FontWeight::EXTRA_BOLD)
                     .child(title),
             )
             .child(
                 div()
                     .mt(px(6.))
                     .max_w(px(510.))
-                    .text_size(px(14.5))
-                    .line_height(px(21.))
+                    .text_size(px(16.))
+                    .line_height(px(24.))
                     .text_color(rgb(MUTED))
                     .child(subtitle),
             );
@@ -102,7 +132,7 @@ impl Portal {
             .items_end()
             .justify_between()
             .gap_4()
-            .pb(px(26.))
+            .pb(px(if width <= 1140. { 16. } else { 24. }))
             .child(heading)
             .when(searchable || reset.is_some(), |d| d.child(tools))
     }
@@ -278,7 +308,7 @@ impl Portal {
         let bounds = trigger_bounds.clone();
         let outside = trigger_bounds.clone();
         let bitrate = spec == chrome::MenuSpec::Bitrate;
-        let row_height = if bitrate { 24. } else { 30. };
+        let row_height = if bitrate { 31. } else { 30. };
         let menu = div()
             .id("chrome-menu")
             .track_focus(&self.menu_focus)
@@ -289,8 +319,9 @@ impl Portal {
             .rounded_lg()
             .border_1()
             .border_color(rgb(CONTROL_BORDER))
-            .bg(rgb(BACKGROUND))
-            .p_1()
+            .bg(rgb(PANEL))
+            .p(px(if bitrate { 8. } else { 4. }))
+            .gap(px(if bitrate { 4. } else { 0. }))
             .opacity(if quick {
                 1.
             } else {
@@ -304,6 +335,10 @@ impl Portal {
                     cx.notify();
                 }
             }))
+            .when(bitrate, |menu| menu.child(
+                div().px_2().h(px(22.)).flex_shrink_0().text_size(px(12.))
+                    .text_color(rgb(MUTED)).child("Bitrate")
+            ))
             .children(options.into_iter().enumerate().map(|(i, label)| {
                 Self::menu_item(
                     i,
@@ -328,8 +363,8 @@ impl Portal {
                     menu: Some(menu),
                     trigger: trigger_bounds,
                     minimum: size(
-                        px(if bitrate { 144. } else { 184. }),
-                        px(row_height * spec.len() as f32 + 10.),
+                        px(if bitrate { 188. } else { 184. }),
+                        px(row_height * spec.len() as f32 + if bitrate { 76. } else { 10. }),
                     ),
                 })
                 .with_priority(2),
@@ -360,7 +395,7 @@ impl Portal {
                 transparent_black()
             })
             .rounded_md()
-            .bg(rgb(if checked { BUTTON_HOVER } else { BUTTON }))
+            .when(checked, |d| d.bg(rgb(0x38393d)))
             .hover(|d| d.bg(rgb(BUTTON_HOVER)))
             .cursor_pointer()
             .text_size(px(13.5))
@@ -370,7 +405,7 @@ impl Portal {
                 FontWeight::MEDIUM
             })
             .child(div().min_w_0().child(label.into()))
-            .when(checked, |d| d.child(div().flex_shrink_0().child("✓")))
+            .when(checked, |d| d.child(icon("Check.svg", TEXT)))
             .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
                 p.chrome.input(!event.is_keyboard());
                 p.act(action, w, cx);
@@ -411,7 +446,7 @@ impl Portal {
                 Self::player_pill(
                     player::source_label(self.local_preview, self.status),
                     Some(if !self.local_preview && self.status == 2 {
-                        0x30d158
+                        0xf5f5f7
                     } else {
                         MUTED
                     }),
@@ -662,9 +697,9 @@ impl Portal {
                                     Action::Stop,
                                     cx,
                                 )
-                                .bg(rgb(0x291919))
-                                .border_color(rgb(0x503030))
-                                .text_color(rgb(0xff827b)),
+                                .bg(rgb(0x25272e))
+                                .border_color(rgb(0x565966))
+                                .text_color(rgb(0xe4e5ea)),
                             ),
                     ),
             )
@@ -1222,8 +1257,8 @@ impl Portal {
             .p(px(3.))
             .rounded_full()
             .border_1()
-            .bg(rgb(if enabled { 0x30d158 } else { 0x272b36 }))
-            .border_color(rgb(if enabled { 0x4ade80 } else { CONTROL_BORDER }))
+            .bg(rgb(if enabled { 0xf5f5f7 } else { 0x2a2c34 }))
+            .border_color(rgb(if enabled { 0xffffff } else { CONTROL_BORDER }))
             .child(
                 div()
                     .size(px(18.))
@@ -1231,7 +1266,7 @@ impl Portal {
                     .when_some(chrome, |knob, motion| {
                         knob.relative().left(motion.toggle_offset(id, enabled))
                     })
-                    .bg(rgb(if enabled { 0x0a1f12 } else { 0xcfd5e1 })),
+                    .bg(rgb(if enabled { 0x0b0c0e } else { 0xb8bac2 })),
             )
     }
 
@@ -1414,9 +1449,10 @@ impl Portal {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(18.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(DISPLAY_FONT)
+                            .text_size(px(20.))
+                            .line_height(px(24.))
+                            .font_weight(FontWeight::BOLD)
                             .child(title),
                     )
                     .when_some(master, |d, control| d.child(control)),
@@ -1651,7 +1687,7 @@ impl Portal {
         let controls = self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx)
             .when(backend == 4, |d| d.child(
                 div().mt(px(12.)).p_3().border_l_2().border_color(rgb(ACCENT))
-                    .bg(rgb(0x101827)).text_size(px(12.5)).text_color(rgb(FOCUS))
+                    .bg(rgb(0x18191d)).text_size(px(12.5)).text_color(rgb(FOCUS))
                     .child("6× a 8× são opções experimentais. A taxa atingida depende do hardware.")))
             .when(backend < next_boost_fg::FIRST_EXTERNAL, |d| d.child(
                 self.advanced(42_060, "fg", "Ajustes adicionais de Frame Generation",
@@ -1665,10 +1701,10 @@ impl Portal {
 
     pub(super) fn search_results(&self, page: Page, cx: &Context<Self>) -> Div {
         let query = self.quality_query.trim().to_lowercase();
-        let scope = if page == Page::Dlss {
-            ResetScope::Dlss
-        } else {
-            ResetScope::Filters
+        let scope = match page {
+            Page::Dlss => ResetScope::Dlss,
+            Page::FrameGen => ResetScope::FrameGen,
+            _ => ResetScope::Filters,
         };
         let matches = |f: &quality::Field| {
             f.label.to_lowercase().contains(&query)
@@ -1730,34 +1766,30 @@ impl Portal {
         label: &'static str,
         active: bool,
         nested: bool,
+        glyph: Option<&'static str>,
         action: Action,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let active_bg = if nested { 0x26272a } else { TEXT };
+        let active_bg = 0x25272e;
         Self::action_target(id, action, cx)
             .relative()
             .focus(|d| d.shadow(chrome::focus_ring()))
             .flex()
             .items_center()
             .gap_2()
-            .px(px(if nested { 14. } else { 16. }))
+            .px(px(12.))
             .min_h(px(if nested { NESTED_NAV_HEIGHT } else { 40. }))
-            .rounded_full()
-            .text_size(px(if nested { 13.5 } else { 14. }))
+            .rounded_lg()
+            .text_size(px(if nested { 14.5 } else { 15. }))
             .font_weight(if active {
                 FontWeight::SEMIBOLD
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(rgb(if active && !nested {
-                BACKGROUND
-            } else if active {
-                TEXT
-            } else {
-                MUTED
-            }))
+            .text_color(rgb(if active { TEXT } else { 0xd0d1d7 }))
             .when(active, |d| d.bg(rgb(active_bg)))
-            .hover(move |d| d.bg(rgb(if active { active_bg } else { 0x1b1d21 })))
+            .hover(move |d| d.bg(rgb(if active { active_bg } else { 0x1b1d22 })))
+            .when_some(glyph, |d, glyph| d.child(icon(glyph, if active { TEXT } else { MUTED })))
             .child(div().flex_1().child(label))
     }
 
@@ -1765,17 +1797,16 @@ impl Portal {
         match self.status {
             1 if self.session_chrome == chrome::Session::Reopening => ("Reconectando…", FOCUS),
             1 => ("Conectando…", FOCUS),
-            2 => ("Em reprodução", 0x30d158),
+            2 => ("Em reprodução", 0xf5f5f7),
             3 => ("Pausado", FOCUS),
             5 => ("Desconectando…", MUTED),
-            6 => ("Falha na sessão", 0xff685f),
-            _ if self.profile.is_file() => ("Vinculado", 0x30d158),
+            6 => ("Falha na sessão", 0xe4e5ea),
+            _ if self.profile.is_file() => ("Vinculado", 0xf5f5f7),
             _ => ("Não vinculado", SUBTLE),
         }
     }
 
-    pub(super) fn navigation(&mut self, page: Page, cx: &Context<Self>) -> Div {
-        let quality = matches!(page, Page::Quality | Page::Dlss | Page::FrameGen);
+    pub(super) fn navigation(&mut self, page: Page, compact: bool, cx: &Context<Self>) -> Div {
         let marker = self.chrome.nav_marker(
             [Page::Quality, Page::Dlss, Page::FrameGen]
                 .iter()
@@ -1818,20 +1849,23 @@ impl Portal {
                         .bg(rgb(TEXT)),
                 )
             });
-        for (i, (label, dest, badge)) in [
+        for (i, (label, dest, glyph, badge)) in [
             (
                 "Filtros e Upscale",
                 Page::Quality,
+                "SlidersHorizontal.svg",
                 (effect_count > 0).then(|| effect_count.to_string()),
             ),
             (
                 "DLSS 5",
                 Page::Dlss,
+                "Sparkles.svg",
                 (self.setting_value("nr") != 0.).then(|| "Ativo".to_owned()),
             ),
             (
                 "Frame Generation",
                 Page::FrameGen,
+                "Layers3.svg",
                 (self.setting_value("multiplier") > 1.)
                     .then(|| format!("{}×", self.setting_value("multiplier"))),
             ),
@@ -1845,6 +1879,7 @@ impl Portal {
                     label,
                     page == dest,
                     true,
+                    Some(glyph),
                     Action::Page(dest),
                     cx,
                 )
@@ -1853,8 +1888,8 @@ impl Portal {
                         div()
                             .px(px(7.))
                             .rounded_full()
-                            .bg(rgb(0x173124))
-                            .text_color(rgb(0x30d158))
+                            .bg(rgb(0x25272e))
+                            .text_color(rgb(0xf5f5f7))
                             .text_size(px(11.))
                             .child(badge),
                     )
@@ -1872,14 +1907,16 @@ impl Portal {
                 "Visão geral",
                 page == Page::Session,
                 false,
+                Some("House.svg"),
                 Action::Page(Page::Session),
                 cx,
             ))
             .child(Self::nav_item(
                 40_001,
                 "Qualidade de imagem",
-                quality,
                 false,
+                false,
+                None,
                 Action::Page(Page::Quality),
                 cx,
             ))
@@ -1889,40 +1926,36 @@ impl Portal {
                 "Configurações",
                 matches!(page, Page::Network | Page::About),
                 false,
+                Some("Settings2.svg"),
                 Action::Page(Page::Network),
                 cx,
             ));
         let mut rail = div()
-            .w(px(SIDEBAR as f32))
+            .w(px(if compact { 232. } else { 252. }))
             .h_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .bg(rgb(0x111216))
+            .bg(rgb(0x131417))
             .border_r_1()
             .border_color(rgb(BORDER))
             .child(
-                div()
-                    .mx_3()
-                    .px(px(14.))
-                    .pt(px(23.))
-                    .h(px(80.))
+                Self::action_target(40_003, Action::Page(Page::Session), cx)
+                    .mx(px(if compact { 12. } else { 16. }))
+                    .px_3()
+                    .mt(px(if compact { 16. } else { 24. }))
+                    .pb_6()
+                    .flex()
+                    .items_center()
+                    .gap_3()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .line_height(px(19.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("PSFlow"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .line_height(px(16.))
-                            .text_color(rgb(MUTED))
-                            .child("Remote Play · PS5"),
-                    ),
+                    .child(img(BRAND_MARK.with(Clone::clone)).size(px(36.)).object_fit(ObjectFit::Contain))
+                    .child(div()
+                        .child(div().font_family(DISPLAY_FONT).text_size(px(22.))
+                            .line_height(px(22.)).font_weight(FontWeight::EXTRA_BOLD).child("PSFlow"))
+                        .child(div().mt_1().text_size(px(13.)).line_height(px(16.))
+                            .text_color(rgb(MUTED)).child("Remote Play · PS5"))),
             )
             .child(nav);
         if page == Page::Stream && matches!(self.status, 1..=3) {
@@ -1986,170 +2019,85 @@ impl Portal {
         )
     }
 
-    pub(super) fn console_card(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn console_card(&self, compact: bool, short: bool, cx: &Context<Self>) -> Div {
         let paired = self.profile.is_file();
+        let live = matches!(self.status, 1..=3);
         let (status, color) = self.connection_status();
         let detail = if paired {
             "Transmita do seu console com os ajustes de imagem do PSFlow."
         } else {
             "Vincule seu console na rede local para transmitir com reconstrução neural e geração de quadros."
         };
-        let mut actions = div().flex().flex_wrap().items_center().gap_2().mt_4();
-        if matches!(self.status, 1..=3) {
-            actions = actions
-                .child(
-                    Self::button(0, "Voltar ao jogo", Action::Page(Page::Stream), cx)
-                        .rounded_full(),
-                )
-                .child(Self::button(1, "Desconectar", Action::Stop, cx).rounded_full());
+        let (primary, glyph, action, secondary) = if live {
+            ("Voltar ao jogo", "Play.svg", Action::Page(Page::Stream),
+                Some(("Desconectar", Action::Stop)))
         } else if paired {
-            actions = actions
-                .child(
-                    Self::button(0, "Conectar", Action::Connect, cx)
-                        .rounded_full()
-                        .h(px(40.)),
-                )
-                .child(
-                    Self::button(2, "Acordar console", Action::Wake, cx)
-                        .rounded_full()
-                        .h(px(40.)),
-                );
+            ("Conectar", "Play.svg", Action::Connect, Some(("Acordar console", Action::Wake)))
         } else {
-            actions = actions.child(
-                Self::button(0, "Vincular console", Action::Page(Page::Pair), cx)
-                    .rounded_full()
-                    .h(px(40.))
-                    .px(px(22.)),
-            );
-        }
-        let mut body = div()
-            .relative()
-            .max_w(px(500.))
-            .min_w_0()
-            .flex_1()
-            .py(px(30.))
-            .px(px(32.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(13.))
-                    .text_color(rgb(MUTED))
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-                    .child(status),
-            )
-            .child(
-                div()
-                    .mt(px(8.))
-                    .text_size(px(30.))
-                    .line_height(px(34.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("PlayStation 5"),
-            )
-            .child(
-                div()
-                    .mt(px(8.))
-                    .max_w(px(354.))
-                    .text_size(px(13.5))
-                    .line_height(px(20.))
-                    .text_color(rgb(MUTED))
-                    .child(detail),
-            )
-            .child(actions);
-        if !paired {
-            let mut links = div()
-                .mt(px(9.))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(10.));
-            if let discovery::State::Found(consoles) = &self.discovery
-                && let Some(console) = consoles.first()
-            {
-                links = links.child(
-                    Self::button(8010, console.address.clone(), Action::SelectConsole(0), cx)
-                        .rounded_full()
-                        .min_h(px(28.))
-                        .font_family("Consolas"),
-                );
-            }
-            links = links.child(Self::quiet_button(
-                8011,
-                "+ Adicionar IP",
-                Action::PairStep(PairStep::Address),
-                cx,
-            ));
-            links = if matches!(self.discovery, discovery::State::Searching) {
-                links.child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(rgb(SUBTLE))
-                        .child("Buscando na rede…"),
-                )
-            } else {
-                links.child(Self::quiet_button(8012, "Buscar na rede", Action::Scan, cx))
-            };
-            body = body.child(links);
-        }
-        div()
-            .relative()
-            .flex()
-            .min_h(px(276.))
-            .flex_shrink_0()
-            .overflow_hidden()
-            .rounded_xl()
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(0x101216))
-            .when_some(self.hero.as_ref(), |card, hero| {
-                card.child(
-                    img(hero.clone())
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w_full()
-                        .h(px(276.))
-                        .object_fit(ObjectFit::Cover),
-                )
+            ("Vincular console", "Gamepad2.svg", Action::Page(Page::Pair), None)
+        };
+        let actions = div().flex().flex_wrap().items_center().gap_3().mt_6()
+            .child(Self::button_base(0, action, cx).h(px(40.)).gap_2()
+                .text_color(rgb(ACCENT_INK)).bg(rgb(ACCENT))
+                .hover(|d| d.bg(rgb(ACCENT_HOVER)))
+                .child(icon(glyph, ACCENT_INK)).child(primary))
+            .when_some(secondary, |d, (label, action)| {
+                d.child(Self::button_base(1, action, cx).h(px(40.)).gap_2()
+                    .child(icon("Power.svg", TEXT)).child(label))
             })
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                90.,
-                linear_color_stop(rgba(0x101216f5), 0.36),
-                linear_color_stop(rgba(0x10121616), 1.),
-            )))
-            .child(body)
+            .when(!live && !paired, |d| d.child(Self::quiet_button(
+                8011, "+ Adicionar IP", Action::PairStep(PairStep::Address), cx
+            )));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(if compact { 24. } else { 32. }))
+            .min_h(px(if short { 188. } else if compact { 196. } else { 236. }))
+            .py(px(if compact || short { 16. } else { 24. }))
+            .border_y_1()
+            .border_color(rgb(BORDER))
+            .child(div()
+                .flex_1().min_w_0()
+                .child(Self::player_pill(status, Some(color)))
+                .child(div().my_2().font_family(DISPLAY_FONT).text_size(px(if compact { 28. } else { 38. }))
+                    .line_height(px(if compact { 34. } else { 43. }))
+                    .font_weight(FontWeight::BOLD).child("PlayStation 5"))
+                .child(div().max_w(px(362.)).text_size(px(16.)).line_height(px(24.))
+                    .text_color(rgb(MUTED)).child(detail))
+                .child(actions))
+            .child(div().w(if compact { relative(0.39) } else { relative(0.44) })
+                .h(px(if compact || short { 162. } else { 192. }))
+                .flex().justify_center()
+                .child(img(CONSOLE_ART.with(Clone::clone)).size_full().object_fit(ObjectFit::Contain)))
     }
 
-    pub(super) fn streaming_card(&self, split: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn overview_footer(&self, cx: &Context<Self>) -> Div {
+        let live = matches!(self.status, 1..=3);
+        div().flex().flex_wrap().items_center().gap_2().justify_between()
+            .pt_4().border_t_1().border_color(rgb(BORDER))
+            .child(div().flex().flex_wrap().gap_3()
+                .child(Self::quiet_button(8012, "Buscar na rede", Action::ScanNetwork, cx))
+                .when(!live, |d| d.child(Self::quiet_button(
+                    8013, "Testar vídeo local", Action::LocalVideo, cx))))
+            .when(!live, |d| d.child(Self::quiet_button(
+                8014, if self.profile.is_file() { "Vincular outro console" } else { "Adicionar console" },
+                Action::Page(Page::Pair), cx)))
+    }
+
+    pub(super) fn streaming_card(&self, split: bool, compact: bool, cx: &Context<Self>) -> Div {
         let mut bitrate =
             Self::setting_row("Bitrate", "Limite de dados da transmissão na rede local.");
-        if matches!(self.status, 1..=3) {
-            bitrate = bitrate.child(format!("{} Mbps", self.bitrate));
-        } else {
-            let spec = chrome::MenuSpec::Bitrate;
-            let trigger = Self::button_base(6, Action::OpenMenu(spec), cx)
-                .child(format!("{} Mbps", self.bitrate))
-                .track_focus(&self.bitrate_focus)
-                .focus(|d| d.shadow(chrome::focus_ring()))
-                .min_w(px(126.))
-                .justify_between();
-            let selected = BITRATES
-                .iter()
-                .position(|value| *value == self.bitrate)
-                .unwrap_or(0);
-            bitrate = bitrate.child(self.select_menu(
-                trigger,
-                spec,
-                selected,
-                BITRATES.into_iter().map(|value| format!("{value} Mbps")),
-                false,
-                cx,
-            ));
-        }
+        let trigger = Self::button_base(6, Action::OpenMenu(chrome::MenuSpec::Bitrate), cx)
+            .child(format!("{} Mbps", self.bitrate))
+            .track_focus(&self.bitrate_focus)
+            .focus(|d| d.shadow(chrome::focus_ring()))
+            .min_w(px(126.))
+            .justify_between();
+        let selected = BITRATES.iter().position(|value| *value == self.bitrate).unwrap_or(0);
+        bitrate = bitrate.child(self.select_menu(
+            trigger, chrome::MenuSpec::Bitrate, selected,
+            BITRATES.into_iter().map(|value| format!("{value} Mbps")), false, cx,
+        ));
 
         let controls = div().flex().flex_col().child(bitrate.relative());
         let controls = [
@@ -2186,16 +2134,16 @@ impl Portal {
             )
         });
 
-        Self::flow_layout(
-            Self::flow_lead(
+        div().flex().items_start()
+            .when(!split, |d| d.flex_col())
+            .gap(px(if compact { 24. } else { 40. }))
+            .pt(px(if compact { 24. } else { 32. })).pb(px(if compact { 16. } else { 24. }))
+            .child(Self::flow_lead(
                 "Qualidade rápida",
                 "Ajuste o limite de banda e ligue ou desligue os recursos principais antes de conectar.",
                 None,
-            ),
-            controls.mt(px(-8.)),
-            split,
-            true,
-        )
+            ).when(split, |d| d.w(relative(if compact { 0.30 } else { 0.35 })).flex_shrink_0()))
+            .child(controls.min_w_0().when(split, |d| d.flex_1()).when(!split, |d| d.w_full()))
     }
 
     fn discovery_list(&self, cx: &Context<Self>) -> Div {
@@ -2229,7 +2177,7 @@ impl Portal {
             .rounded_lg()
             .border_1()
             .border_color(rgb(BORDER))
-            .bg(rgb(0x111216))
+            .bg(rgb(0x131417))
             .text_size(px(14.))
             .text_color(rgb(MUTED))
     }
@@ -2277,7 +2225,7 @@ impl Portal {
             |row| {
                 row.child(
                     Self::button(36_011, "Desvincular PS5", Action::AskUnlink, cx)
-                        .text_color(rgb(0xff827b)),
+                        .text_color(rgb(0xe4e5ea)),
                 )
             },
         );

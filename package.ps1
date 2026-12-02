@@ -32,7 +32,9 @@ foreach ($name in 'nvngx_vsr.dll','nvngx_dlss.dll','nvngx_truehdr.dll') {
 }
 Copy-Item -LiteralPath (Join-Path $RuntimeAssets 'LICENSE'),(Join-Path $RuntimeAssets 'THIRD_PARTY_NOTICES.md') -Destination $Destination -Force
 Get-ChildItem -LiteralPath (Join-Path $RuntimeAssets 'licenses') | Copy-Item -Destination $licenses -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $project 'prototypes/fonts/OFL-Instrument-Sans.txt') -Destination $licenses -Force
+foreach ($notice in 'OFL-BricolageGrotesque.txt','OFL-SourceSans3.txt','LICENSE-Lucide.txt') {
+    Copy-Item -LiteralPath (Join-Path $project "assets/$notice") -Destination $licenses -Force
+}
 
 # Keep each supplied frame-generation runtime in the directory its loader uses.
 foreach ($name in 'runtime/nvidia-vfg','runtime/experimental/dlssg-kernels','runtime/experimental/dlssg-lite','runtime/experimental/fallback-dlssg-310.7','runtime_local/intel','runtime_local/amd') {

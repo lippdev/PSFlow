@@ -1,6 +1,13 @@
 use std::{env, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-changed=assets/psflow.rc");
+    println!("cargo:rerun-if-changed=assets/PSFlow.ico");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile("assets/psflow.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("compile PSFlow icon");
+    }
     println!("cargo:rerun-if-env-changed=PORTAL_NATIVE_DIR");
     let dir = env::var_os("PORTAL_NATIVE_DIR")
         .map(PathBuf::from)

@@ -9,21 +9,23 @@ mod preferences;
 mod quality;
 mod setup;
 
-const BACKGROUND: u32 = 0x0c0d10;
-const PANEL: u32 = 0x16181e;
+const BACKGROUND: u32 = 0x0e0f11;
+const PANEL: u32 = 0x18191d;
 const TEXT: u32 = 0xf5f5f7;
-const MUTED: u32 = 0x9a9fa9;
-const SUBTLE: u32 = 0x6c727f;
-const BUTTON: u32 = 0x23262f;
-const BUTTON_HOVER: u32 = 0x2c303c;
-const ACCENT: u32 = 0x0a84ff;
-const ACCENT_HOVER: u32 = 0x2b95ff;
-const BORDER: u32 = 0x22242b;
-const CONTROL_BORDER: u32 = 0x363944;
-const FOCUS: u32 = 0x72b7ff;
+const MUTED: u32 = 0x9b9da6;
+const SUBTLE: u32 = 0x8b8d96;
+const BUTTON: u32 = 0x1c1e23;
+const BUTTON_HOVER: u32 = 0x262830;
+const ACCENT: u32 = 0xffffff;
+const ACCENT_HOVER: u32 = 0xe4e5ea;
+const BORDER: u32 = 0x26282f;
+const CONTROL_BORDER: u32 = 0x3a3d46;
+const FOCUS: u32 = 0xffffff;
 const QUICK_WIDTH: i32 = 320;
 const EDGE: i32 = 12;
-const SIDEBAR: i32 = 260;
+const DISPLAY_FONT: &str = "PSFlow Bricolage";
+const BODY_FONT: &str = "PSFlow Source Sans";
+const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
 const DEFAULT_FG_TOGGLE_MULTIPLIER: f32 = 2.;
@@ -93,6 +95,8 @@ enum Action {
     Fullscreen,
     Login,
     Scan,
+    ScanNetwork,
+    LocalVideo,
     SelectConsole(usize),
     Page(Page),
     AccountHelp,
@@ -124,7 +128,6 @@ enum Confirmation {
 }
 
 struct Portal {
-    hero: Option<std::sync::Arc<Image>>,
     next_boost_fg: next_boost_fg::NextBoostFg,
     media: Rc<Media>,
     local_preview: bool,
@@ -197,11 +200,12 @@ impl Portal {
             [flag, path] if flag == "--test-video" => Some(PathBuf::from(path)),
             _ => None,
         };
-        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(
-            if preview.is_some() {
-                "VeloraNR-test-video"
-            } else {
-                "PortalPS5"
+        let root = std::env::var_os("PSFLOW_PROFILE_DIR").map_or_else(
+            || PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
+                .join(if preview.is_some() { "VeloraNR-test-video" } else { "PortalPS5" }),
+            |path| {
+                let root = PathBuf::from(path);
+                if preview.is_some() { root.join("test-video") } else { root }
             },
         );
         let mut notice = std::fs::create_dir_all(&root)
@@ -449,12 +453,6 @@ impl Portal {
         })
         .detach();
         let mut portal = Self {
-            hero: std::env::current_exe()
-                .ok()
-                .and_then(|path| {
-                    std::fs::read(path.with_file_name("assets").join("ps5-studio.jpg")).ok()
-                })
-                .map(|bytes| std::sync::Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))),
             next_boost_fg: Default::default(),
             media: Rc::new(media),
             local_preview: preview.is_some(),
@@ -531,6 +529,39 @@ impl Portal {
             let _ = this.update(cx, |portal, cx| {
                 portal.discovery = results;
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_local_video(&self, cx: &mut Context<Self>) {
+        if matches!(self.status, 1..=5) {
+            return;
+        }
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Testar vídeo local".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let _ = this.update(cx, |portal, cx| {
+                if matches!(portal.status, 1..=5) {
+                    return;
+                }
+                let result = std::env::current_exe().and_then(|exe| {
+                    std::process::Command::new(exe).arg("--test-video").arg(path).spawn()
+                });
+                if let Err(error) = result {
+                    portal.notice = format!("Falha ao iniciar o teste de vídeo: {error}");
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -729,7 +760,11 @@ impl Portal {
             Action::ShowFilterTab(tab) => self.filter_tab = tab,
             Action::ShowNrLayer(layer) => self.nr_layer = layer,
             Action::AccountHelp => cx.open_url("https://pyrosoft.pro/psnid/"),
-            Action::Scan => {
+            Action::LocalVideo => self.open_local_video(cx),
+            Action::Scan | Action::ScanNetwork => {
+                if matches!(action, Action::ScanNetwork) {
+                    self.act(Action::Page(Page::Network), w, cx);
+                }
                 if !matches!(self.discovery, discovery::State::Searching) {
                     self.scan(cx);
                 }
@@ -912,7 +947,12 @@ impl Portal {
             Action::Bitrate(requested) => {
                 self.bitrate_focus.focus(w);
                 match std::fs::write(&self.bitrate_file, requested.to_string()) {
-                    Ok(()) => self.bitrate = requested,
+                    Ok(()) => {
+                        self.bitrate = requested;
+                        if matches!(self.status, 1..=3) {
+                            self.notice = format!("{requested} Mbps salvo para a próxima conexão.");
+                        }
+                    }
                     Err(err) => self.notice = format!("Falha ao salvar o bitrate: {err}"),
                 }
             }
@@ -1443,7 +1483,7 @@ impl Portal {
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(rgb(TEXT))
+            .text_color(rgb(if base == ACCENT { ACCENT_INK } else { TEXT }))
             .bg(rgb(base))
             .hover(move |style| style.bg(rgb(hover)))
     }
@@ -1530,7 +1570,7 @@ impl Portal {
                             )
                             .child(
                                 Self::button(36_021, confirm, Action::Confirm, cx)
-                                    .text_color(rgb(0xff827b)),
+                                    .text_color(rgb(0xe4e5ea)),
                             ),
                     ),
             );
@@ -1599,14 +1639,14 @@ impl Portal {
                                 .bg(rgb(if active {
                                     ACCENT
                                 } else if done {
-                                    0x173124
+                                    0x25272e
                                 } else {
                                     BUTTON
                                 }))
                                 .text_color(rgb(if active {
                                     BACKGROUND
                                 } else if done {
-                                    0x30d158
+                                    0xf5f5f7
                                 } else {
                                     MUTED
                                 }))
@@ -1850,7 +1890,7 @@ impl Render for Portal {
                 .id("quick-window")
                 .track_focus(&self.quick_focus)
                 .size_full()
-                .font_family("Instrument Sans")
+                .font_family(BODY_FONT)
                 .bg(rgb(BACKGROUND))
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
@@ -1922,7 +1962,13 @@ impl Render for Portal {
                 )
             })
             .flatten();
-        let split = width > 880.;
+        let height = f32::from(window.viewport_size().height);
+        let compact = width <= 1140.;
+        let split = width >= 820.;
+        let sidebar_width = if compact { 232. } else { 252. };
+        let inset = if compact { 32. } else { (width * 0.042).clamp(24., 56.) };
+        let workspace_width = width - if player { 0. } else { sidebar_width };
+        let gutter = inset + ((workspace_width - 1040.) / 2.).max(0.);
         let mut col = div()
             .id(("content", page as usize))
             .min_w_0()
@@ -1937,16 +1983,16 @@ impl Render for Portal {
             })
             .flex()
             .flex_col()
-            .px(px((width * 0.032).clamp(18., 44.)))
-            .pt(px((width * 0.036).clamp(24., 48.)))
-            .pb(px(72.));
+            .px(px(gutter))
+            .pt(px(if compact || height <= 740. { 24. } else { 40. }))
+            .pb(px(if compact || height <= 740. { 32. } else { 48. }));
         let (title, intro) = match page {
             Page::Session => (
-                "Remote Play",
+                "Remote Play.",
                 "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
             ),
             Page::Quality => (
-                "Qualidade de imagem",
+                "Filtros e Upscale",
                 "Ajuste antisserrilhamento, upscale, HDR e filtros de pós-processamento.",
             ),
             Page::Dlss => (
@@ -1969,7 +2015,7 @@ impl Render for Portal {
                 title,
                 intro,
                 width,
-                matches!(page, Page::Quality | Page::Dlss),
+                matches!(page, Page::Quality | Page::Dlss | Page::FrameGen),
                 match page {
                     Page::Quality => Some(ResetScope::Filters),
                     Page::Dlss => Some(ResetScope::Dlss),
@@ -1996,9 +2042,9 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .max_w(px(960.))
-                        .child(self.console_card(cx))
-                        .child(self.streaming_card(split, cx).mt(px(32.))),
+                        .child(self.console_card(compact, height <= 740., cx))
+                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.overview_footer(cx)),
                 );
             }
             Page::Stream => {
@@ -2049,7 +2095,7 @@ impl Render for Portal {
                         )),
                 ));
             }
-            Page::Quality | Page::Dlss if !self.quality_query.trim().is_empty() => {
+            Page::Quality | Page::Dlss | Page::FrameGen if !self.quality_query.trim().is_empty() => {
                 col = col.child(self.search_results(page, cx))
             }
             Page::Quality => col = col.child(self.filters_page(split, cx)),
@@ -2063,12 +2109,12 @@ impl Render for Portal {
             .size_full()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
-            .font_family("Instrument Sans")
+            .font_family(BODY_FONT)
             .child(
                 div()
                     .size_full()
                     .flex()
-                    .when(!player, |row| row.child(self.navigation(page, cx)))
+                    .when(!player, |row| row.child(self.navigation(page, compact, cx)))
                     .child(col.opacity(self.chrome.content_opacity())),
             )
             .when_some(
@@ -2089,10 +2135,15 @@ fn main() {
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     Application::new().with_assets(dashboard::Assets).run(|cx| {
         cx.text_system()
-            .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
-                "../assets/InstrumentSans.ttf"
-            ))])
-            .expect("carregar Instrument Sans");
+            .add_fonts(vec![
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-400.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-700.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-700.ttf")),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-800.ttf")),
+            ])
+            .expect("carregar fontes do PSFlow");
 
         let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
         let main = cx
