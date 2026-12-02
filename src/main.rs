@@ -1309,6 +1309,7 @@ impl Portal {
     }
 
     fn input(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.chrome.input(false);
         let k = &e.keystroke;
         if self.menu_input(e, window, cx) {
             return;
@@ -1335,6 +1336,7 @@ impl Portal {
                 "f11" => self.act(Action::Fullscreen, window, cx),
                 "escape" if self.quick_open => self.act(Action::CloseQuick, window, cx),
                 "escape" if window.is_fullscreen() => self.act(Action::Fullscreen, window, cx),
+                "f10" if self.quick_open => self.act(Action::CloseQuick, window, cx),
                 "f10" => self.act(Action::OpenQuick, window, cx),
                 _ => return,
             }

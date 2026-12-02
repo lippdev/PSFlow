@@ -2621,16 +2621,36 @@ impl Portal {
                 Self::button(36_002, "Buscar novamente", Action::Scan, cx).mt_4().w(px(134.)).min_h(px(32.))))
             .when(matches!(self.discovery, discovery::State::Searching), |d| d.child(
                 div().mt_4().text_size(px(13.)).text_color(rgb(SUBTLE)).child("Buscando…")));
-        div().flex().flex_col()
-            .child(Self::flow_layout(Self::flow_lead("Console e preferências",
-                "Gerencie o perfil local do PS5, os ajustes de vídeo e as informações do aplicativo.", None),
-                div().flex().flex_col().child(console).child(reset).child(about), split, false))
-            .child(Self::flow_layout(consoles_lead,
-                div().flex().flex_col().items_start().child(self.discovery_list(cx).w_full())
-                    .child(div().mt_4().child(Self::button(
-                        36_003, "+ Adicionar por IP", Action::PairStep(PairStep::Address), cx)
-                            .min_h(px(32.)).bg(rgb(BACKGROUND)).border_color(rgb(BORDER)))),
-                split, true))
+        let network = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(self.discovery_list(cx).w_full())
+            .child(div().mt_4().child(
+                Self::button(
+                    36_003,
+                    "+ Adicionar por IP",
+                    Action::PairStep(PairStep::Address),
+                    cx,
+                )
+                .min_h(px(32.))
+                .bg(rgb(BACKGROUND))
+                .border_color(rgb(BORDER)),
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::flow_layout(consoles_lead, network, split, true))
+            .child(Self::flow_layout(
+                Self::flow_lead(
+                    "Console e preferências",
+                    "Gerencie o perfil local do PS5, os ajustes de vídeo e as informações do aplicativo.",
+                    None,
+                ),
+                div().flex().flex_col().child(console).child(reset).child(about),
+                split,
+                true,
+            ))
     }
 }
 

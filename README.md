@@ -32,7 +32,7 @@ Com uma ponte de vídeo compatível, **F9** volta ao painel com o vídeo em PiP.
 
 Com o motor Next Boost compatível, os ajustes de captura também incluem **Proteção do HUD** e **Fila · menor atraso**. Ambos são opcionais e começam desligados. O painel diferencia pedido, confirmação pelo motor e fallback. Veja [como comparar o Frame Gen externo](docs/frame-gen-next-boost.md).
 
-Para testar sem console, execute `psflow.exe --test-video "C:/videos/teste.mp4"`. O vídeo passa pelo mesmo renderer e pelos mesmos controles de qualidade, com [preferências e log separados do perfil do console](docs/teste-local-windows.md).
+Para testar sem console, use **Visão geral → Testar vídeo local** ou execute `psflow.exe --test-video "C:/videos/teste.mp4"`. O vídeo passa pelo mesmo renderer e pelos mesmos controles de qualidade, com [preferências e log separados do perfil do console](docs/teste-local-windows.md).
 
 Para verificar o NVIDIA VFG, selecione **Frame Generation → Interno → NVIDIA VFG (interno) → 2×**. Em **Ajustes adicionais de Frame Generation**, **Proteção automática do HUD** restaura elementos detectados nos quadros gerados. Depois de começar a reprodução, volte à aba para conferir o que o motor aplicou. Esse gerador não usa a captura Next Boost.
 
