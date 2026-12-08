@@ -13,7 +13,7 @@ PSFlow é um trabalho derivado de [Veyra-NRVideo](https://github.com/Likely7/Vey
 
 Os valores técnicos usam a [JetBrains Mono Regular v2.304](https://github.com/JetBrains/JetBrainsMono/tree/v2.304). O aplicativo incorpora o TTF original e distribui a [licença OFL da JetBrains Mono](../assets/OFL-JetBrainsMono.txt).
 
-A marca, o ícone de aplicativo e a composição em ASCII vêm do protótipo aprovado do PSFlow. A imagem ASCII incorporada conserva os caracteres, os tons e a inclinação da figura do protótipo.
+A marca e o ícone do aplicativo vêm do protótipo aprovado do PSFlow. A ilustração em ASCII do console aparece no protótipo HTML.
 
 Os ícones da interface vêm de Lucide e estão cobertos por [LICENSE-Lucide](../assets/LICENSE-Lucide.txt). O app incorpora instâncias estáticas das fontes Bricolage Grotesque e Source Sans 3, derivadas dos arquivos da prévia. Consulte [OFL Bricolage Grotesque](../assets/OFL-BricolageGrotesque.txt) e [OFL Source Sans 3](../assets/OFL-SourceSans3.txt).
 

@@ -2168,7 +2168,7 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .child(self.console_card(width, compact, height <= 740., cx))
+                        .child(self.console_card(width, split, cx))
                         .child(self.streaming_card(split, compact, cx))
                         .child(self.overview_footer(cx)),
                 );
@@ -2191,7 +2191,7 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(width, compact, height <= 740., cx))
+                        .child(self.console_card(width, split, cx))
                         .child(self.streaming_card(split, compact, cx))
                         .child(self.overview_footer(cx));
                 }

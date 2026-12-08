@@ -103,8 +103,6 @@ fn icon(path: &'static str, color: u32) -> Svg {
 thread_local! {
     static BRAND_MARK: std::sync::Arc<Image> = std::sync::Arc::new(Image::from_bytes(
         ImageFormat::Png, include_bytes!("../assets/psflow-logo.png").to_vec()));
-    static CONSOLE_ART: std::sync::Arc<Image> = std::sync::Arc::new(Image::from_bytes(
-        ImageFormat::Png, include_bytes!("../assets/console-ascii.png").to_vec()));
 }
 
 impl Portal {
@@ -2401,13 +2399,7 @@ impl Portal {
             .child(label)
     }
 
-    pub(super) fn console_card(
-        &self,
-        width: f32,
-        compact: bool,
-        short: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn console_card(&self, width: f32, split: bool, cx: &Context<Self>) -> Div {
         let paired = self.profile.is_file();
         let live = matches!(self.status, 1..=3);
         let (status, color) = self.connection_status();
@@ -2443,7 +2435,6 @@ impl Portal {
             .flex_wrap()
             .items_center()
             .gap_3()
-            .mt_6()
             .child(
                 Self::button_base(0, action, cx)
                     .h(px(40.))
@@ -2472,14 +2463,13 @@ impl Portal {
             });
         panel_surface()
             .flex()
-            .items_center()
-            .gap(px(if compact { 24. } else { 32. }))
-            .min_h(px(if short || compact { 240. } else { 272. }))
-            .py(px(if compact || short { 16. } else { 24. }))
-            .px_5()
+            .when(split, |d| d.items_center().justify_between())
+            .when(!split, |d| d.flex_col().items_start())
+            .gap_4()
+            .p_5()
             .child(
                 div()
-                    .flex_1()
+                    .when(split, |d| d.flex_1())
                     .min_w_0()
                     .child(Self::inline_status(status, color))
                     .child(
@@ -2493,30 +2483,13 @@ impl Portal {
                     )
                     .child(
                         div()
-                            .max_w(px(362.))
                             .text_size(px(16.))
                             .line_height(px(24.))
                             .text_color(rgb(MUTED))
                             .child(detail),
-                    )
-                    .child(actions),
-            )
-            .child(
-                div()
-                    .w(if compact {
-                        relative(0.39)
-                    } else {
-                        relative(0.44)
-                    })
-                    .h(px(if compact || short { 190. } else { 205. }))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        img(CONSOLE_ART.with(Clone::clone))
-                            .size_full()
-                            .object_fit(ObjectFit::Contain),
                     ),
             )
+            .child(actions)
     }
 
     pub(super) fn overview_footer(&self, cx: &Context<Self>) -> Div {
