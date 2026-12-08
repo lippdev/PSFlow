@@ -42,6 +42,8 @@ Para testar resets e desvinculação sem alcançar dados reais, veja [a revisão
 
 ## Fluidez e diagnóstico
 
+Durante o jogo, **Conexão instável** aparece no canto superior esquerdo quando o receptor do PS5 observa perda ou interrupções na chegada do vídeo. O aviso desaparece após três segundos de recepção estável. Com os Ajustes rápidos abertos, ele aparece junto aos indicadores do player.
+
 Em **Ajustes rápidos**, **Medir cadência · 15 s** registra os intervalos entre apresentações submetidas ao kernel gráfico pelo renderer e pelo motor Next Boost. A captura usa ETW do Windows. O relatório preserva os eventos dos processos do PSFlow e do motor. Uma medição com perdas é identificada como parcial. Se o Windows recusar a permissão de rastreamento, o painel informa e o streaming continua.
 
 **Abrir relatório** abre a pasta da medição. `apresentacoes.csv` preserva o horário UTC em microssegundos Unix e o intervalo de cada chamada. `resumo.csv` agrupa mediana, P95 e máximo por processo e janela de destino. O campo `videoHwnd` identifica a superfície de vídeo entre as janelas do renderer. `sessao.log` usa UTC e registra a superfície de vídeo, ajustes, confirmações, FPS do motor e tempos de processamento. Durante Remote Play, `ratesReady=true` identifica amostras válidas de recepção e decodificação. A medição descreve submissões ao Windows; medir a latência do controle e a exibição física requer instrumentação separada.

@@ -154,6 +154,7 @@ struct Portal {
     fullscreen: bool,
     feedback: Option<(usize, std::time::Instant)>,
     feedback_text: String,
+    connection_unstable: bool,
     capturing: bool,
     report: Option<PathBuf>,
     capture_message: String,
@@ -363,20 +364,31 @@ impl Portal {
                             }
                             let drawer_width = p.quick_motion.width(std::time::Instant::now());
                             let drawer_visible = p.quick_open || drawer_width > 0;
+                            let warning = p.connection_unstable
+                                && (playing
+                                    || (p.presentation == Presentation::Pip
+                                        && p.pip_rect.is_some()))
+                                && !p.modal_open();
+                            let feedback = playing
+                                && (!p.feedback_text.is_empty()
+                                    || p.next_boost_fg.final_fps.is_some());
                             let panel = (
                                 Rc::clone(&p.media),
-                                playing
-                                    && (drawer_visible
-                                        || !p.feedback_text.is_empty()
-                                        || p.next_boost_fg.final_fps.is_some()),
+                                (playing && drawer_visible) || warning || feedback,
                                 if drawer_visible {
                                     drawer_width.max(1)
+                                } else if warning && p.feedback_text.is_empty() {
+                                    158
                                 } else if p.feedback_text.is_empty() {
                                     100
                                 } else {
                                     QUICK_WIDTH
                                 },
-                                if drawer_visible { 0 } else { 48 },
+                                if drawer_visible {
+                                    0
+                                } else {
+                                    i32::from(warning) * 38 + i32::from(feedback) * 48
+                                },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
                                 p.player_rect.is_some(),
                             );
@@ -415,7 +427,12 @@ impl Portal {
                                 }
                             };
                             let native_fg_active = state & (1 << 22) != 0;
-                            let effects = state >> 8;
+                            let connection_unstable = state & (1 << 28) != 0;
+                            if connection_unstable != p.connection_unstable {
+                                p.connection_unstable = connection_unstable;
+                                cx.notify();
+                            }
+                            let effects = (state & 0x0fff_ff00) >> 8;
                             let state = state & 0xff;
                             let phase = p.connection_wave.read(cx).phase;
                             if state != p.status || phase.confirming() {
@@ -552,6 +569,7 @@ impl Portal {
             fullscreen: false,
             feedback: None,
             feedback_text: String::new(),
+            connection_unstable: false,
             capturing: false,
             report: None,
             capture_message: String::new(),
@@ -2061,12 +2079,19 @@ impl Render for Portal {
                 .font(typography::body_font())
                 .text_size(px(16.))
                 .line_height(relative(1.5))
-                .bg(rgb(PANEL))
+                .bg(rgb(if !drawer_visible && self.connection_unstable {
+                    0x191b1d
+                } else {
+                    PANEL
+                }))
                 .relative()
                 .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
                 .when(drawer_visible, |d| d.child(self.quick_panel(cx)))
+                .when(!drawer_visible && self.connection_unstable, |d| {
+                    d.child(Self::connection_warning())
+                })
                 .when(
                     !drawer_visible
                         && (!self.feedback_text.is_empty()

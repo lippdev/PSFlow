@@ -58,6 +58,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ),
     ("RotateCcw.svg", include_bytes!("../assets/RotateCcw.svg")),
     ("Check.svg", include_bytes!("../assets/Check.svg")),
+    ("WifiAlert.svg", include_bytes!("../assets/WifiAlert.svg")),
     ("dualsense.svg", include_bytes!("../assets/dualsense.svg")),
 ];
 
@@ -554,6 +555,22 @@ impl Portal {
             })
     }
 
+    pub(super) fn connection_warning() -> Div {
+        div()
+            .flex()
+            .items_center()
+            .h(px(38.))
+            .px_3()
+            .gap_2()
+            .rounded_md()
+            .bg(rgb(0x191b1d))
+            .text_color(rgb(0xf5f4f1))
+            .text_size(px(15.))
+            .whitespace_nowrap()
+            .child(icon("WifiAlert.svg", 0xffcf84).size(px(19.)))
+            .child("Conexão instável")
+    }
+
     fn player_pill(value: impl Into<SharedString>, color: Option<u32>) -> Div {
         div()
             .flex()
@@ -748,6 +765,9 @@ impl Portal {
             .flex_shrink_0()
             .flex_wrap()
             .gap_1()
+            .when(self.connection_unstable, |d| {
+                d.child(Self::connection_warning())
+            })
             .child(
                 Self::player_pill(
                     player::source_label(self.local_preview, self.status),

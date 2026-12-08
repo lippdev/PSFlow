@@ -4,6 +4,8 @@
 !/native/CMakeLists.txt
 !/native/prepare-engine.ps1
 !/native/remote-vfg.patch
+!/native/remote_connection.h
+!/native/remote_connection_test.cpp
 !/native/remote_vfg_policy.h
 !/native/remote_vfg_policy_test.cpp
 /assets/ps5-studio.jpg

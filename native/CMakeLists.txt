@@ -45,3 +45,8 @@ target_compile_features(remote_vfg_policy_test PRIVATE cxx_std_20)
 target_include_directories(remote_vfg_policy_test PRIVATE "${VEYRA_SOURCE_DIR}/include")
 enable_testing()
 add_test(NAME remote_vfg_policy COMMAND remote_vfg_policy_test)
+
+add_executable(remote_connection_test remote_connection_test.cpp)
+target_compile_features(remote_connection_test PRIVATE cxx_std_20)
+target_include_directories(remote_connection_test PRIVATE "${VEYRA_SOURCE_DIR}/include")
+add_test(NAME remote_connection COMMAND remote_connection_test)

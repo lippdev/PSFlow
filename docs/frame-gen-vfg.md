@@ -27,8 +27,8 @@ cmake -S native -B "$work/native" -G Ninja -DCMAKE_BUILD_TYPE=Release `
   "-DVEYRA_CUDA_DRIVER_INCLUDE_DIR=$cudaHeaders" "-DVEYRA_NVENC_HEADERS_ROOT=$nvencHeaders" `
   "-DVEYRA_DLSS_SDK_ROOT=$dlssSdk" "-DVEYRA_NVOF_SDK_ROOT=$opticalFlowSdk" `
   -DVEYRA_ENABLE_D3D12_DEBUG=OFF -DVEYRA_ENABLE_EXPERIMENTAL_DLSSNR=ON
-cmake --build "$work/native" --target portal_media remote_vfg_policy_test
-ctest --test-dir "$work/native" -R remote_vfg_policy --output-on-failure
+cmake --build "$work/native" --target portal_media remote_vfg_policy_test remote_connection_test
+ctest --test-dir "$work/native" -R '^remote_(vfg_policy|connection)$' --output-on-failure
 $env:PORTAL_NATIVE_DIR = "$work/native"
 cargo build --locked
 ```
