@@ -1,0 +1,32 @@
+name: Publicar versão
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publicar pacote verificado
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publicar-psflow
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: psflow-windows-x64
+          path: package
+      - name: Conferir o SHA-256 e publicar pela versão do Cargo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/publish.py package
