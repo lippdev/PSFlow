@@ -3,6 +3,13 @@
 #include <algorithm>
 
 namespace psflow {
+// Shared with Rust through portal_reception_stats_v1. Rates cover the last second of video.
+struct ReceptionStats {
+    uint64_t lostFrames, receivedBps;
+    uint32_t limitKbps, receivedFps, decodedFps;
+};
+static_assert(sizeof(ReceptionStats) == 32);
+
 class RemoteConnection {
     using Snapshot = veyra::remoteplay::SessionInbox::Snapshot;
     using Time = veyra::remoteplay::HostTime;
@@ -14,15 +21,20 @@ class RemoteConnection {
 
 public:
     bool unstable = false;
+    std::optional<ReceptionStats> reception;
 
-    void observe(bool playing, const Snapshot& stream, Time now) {
+    // Notify the drawer once per measurement and when the previous session is cleared.
+    bool observe(bool playing, const Snapshot& stream, Time now) {
         using veyra::remoteplay::SessionState;
+        bool updated = false;
         if (!playing || stream.state != SessionState::Streaming || !stream.lastVideo100ns) {
+            updated = reception.has_value();
             *this = {};
-            return;
+            return updated;
         }
         if (!sample_ || origin_ != stream.commonOrigin100ns || generation_ != stream.generation ||
             stream.framesLost < lost_ || stream.referenceRecoveryEvents < recovered_) {
+            updated = reception.has_value();
             *this = {};
             origin_ = stream.commonOrigin100ns;
             generation_ = stream.generation;
@@ -33,6 +45,14 @@ public:
         }
         bool loss = false;
         if (now - sample_ >= second) {
+            if (stream.ratesReady) {
+                reception = ReceptionStats{
+                    stream.framesLost, static_cast<uint64_t>(stream.videoMbps * 1'000'000 + 0.5),
+                    stream.requestedProfile.bitrateKbps, static_cast<uint32_t>(stream.receivedFps),
+                    static_cast<uint32_t>(stream.decodedFps)
+                };
+                updated = true;
+            }
             loss = stream.framesLost - lost_ >= 2 || stream.referenceRecoveryEvents > recovered_;
             lost_ = stream.framesLost;
             recovered_ = stream.referenceRecoveryEvents;
@@ -54,6 +74,7 @@ public:
         }
         if (loss || age >= second / 2) lastProblem_ = now;
         unstable = lastProblem_ && now - lastProblem_ < 3 * second;
+        return updated;
     }
 };
 }

@@ -155,6 +155,8 @@ struct Portal {
     feedback: Option<(usize, std::time::Instant)>,
     feedback_text: String,
     connection_unstable: bool,
+    reception_reader: Option<player::ReadReception>,
+    reception: Option<player::ReceptionStats>,
     capturing: bool,
     report: Option<PathBuf>,
     capture_message: String,
@@ -433,7 +435,24 @@ impl Portal {
                                 cx.notify();
                             }
                             let effects = (state & 0x0fff_ff00) >> 8;
+                            let reception_updated = state & (1 << 29) != 0;
                             let state = state & 0xff;
+                            if reception_updated || (state != 2 && p.reception.is_some()) {
+                                let sample = if state == 2 && !p.local_preview {
+                                    p.reception_reader.and_then(|read| {
+                                        let mut sample = player::ReceptionStats::default();
+                                        unsafe { read(p.media.0, &mut sample) }.then_some(sample)
+                                    })
+                                } else {
+                                    None
+                                };
+                                if p.reception != sample {
+                                    p.reception = sample;
+                                    if p.quick_open {
+                                        cx.notify();
+                                    }
+                                }
+                            }
                             let phase = p.connection_wave.read(cx).phase;
                             if state != p.status || phase.confirming() {
                                 let next =
@@ -570,6 +589,8 @@ impl Portal {
             feedback: None,
             feedback_text: String::new(),
             connection_unstable: false,
+            reception_reader: player::reception_reader(),
+            reception: None,
             capturing: false,
             report: None,
             capture_message: String::new(),

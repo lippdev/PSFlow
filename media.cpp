@@ -245,7 +245,7 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
     if(p->padStarted){auto front=GetForegroundWindow();bool focused=front==p->parent||front==p->video||front==p->panel;p->engine.remotePlayController(p->pad.poll(focused));p->pad.feedback(p->engine.remotePlayFeedback(),focused);}
     auto state=p->engine.snapshot();
     const bool wasUnstable=p->connection.unstable;
-    p->connection.observe(state.remotePlay && state.transport==engine::TransportState::Playing,
+    const bool receptionUpdated=p->connection.observe(state.remotePlay && state.transport==engine::TransportState::Playing,
         state.remoteStream,remoteplay::monotonic100ns());
     if(wasUnstable!=p->connection.unstable)
         log::info("remoteplay-link",std::format("unstable={} lostFrames={} referenceRecoveries={}",
@@ -277,7 +277,12 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
         | (int(state.applied.antiAlias.enabled)<<16) | (int(state.applied.antiAlias.method)<<17)
         | (int(state.applied.srTarget)<<19) | (int(state.fgActive)<<22)
         | (int(vfgPresented)<<23) | (int(hud)<<24);
-    return int(state.transport) | effects | (int(p->connection.unstable)<<28);
+    return int(state.transport) | effects | (int(p->connection.unstable)<<28) | (int(receptionUpdated)<<29);
+}
+API bool portal_reception_stats_v1(Player* p,psflow::ReceptionStats* out) noexcept {
+    if(!p || !out || !p->connection.reception)return false;
+    *out=*p->connection.reception;
+    return true;
 }
 API int portal_tick(Player* p,int sidebar,bool show){return tickPresentation(p,sidebar,show,nullptr);}
 API int portal_tick_rect(Player* p,int x,int y,int width,int height,bool show){

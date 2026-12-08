@@ -754,6 +754,120 @@ impl Portal {
             )
     }
 
+    fn transmission_panel(&self, cx: &Context<Self>) -> Div {
+        let sample = self.reception;
+        let (status, color) = match self.status {
+            3 => ("Pausada", MUTED),
+            2 if self.connection_unstable => ("Instável", 0xffcf84),
+            2 if self.reception_reader.is_none() => ("Dados indisponíveis", MUTED),
+            2 if sample.is_some() => ("Estável", 0xa1d5b1),
+            2 => ("Medindo…", MUTED),
+            _ => ("Aguardando vídeo", MUTED),
+        };
+        let label =
+            |text: &'static str| div().text_size(px(14.)).text_color(rgb(MUTED)).child(text);
+        let value = |text: Option<String>| {
+            div()
+                .font_family(MONO_FONT)
+                .text_size(px(13.))
+                .whitespace_nowrap()
+                .child(text.unwrap_or_else(|| "—".into()))
+        };
+        let row = |name, data| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .min_h(px(29.))
+                .child(label(name))
+                .child(value(data))
+        };
+        let fps = |name, rate: Option<u32>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(name))
+                .child(value(rate.map(|n| format!("{n} fps"))))
+        };
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .pt_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .mb_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Transmissão"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(color))
+                            .child(status),
+                    ),
+            )
+            .child(label("Bitrate recebido"))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .pb_2()
+                    .mb_1()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(
+                        div()
+                            .font_family(DISPLAY_FONT)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(30.))
+                            .line_height(relative(1.2))
+                            .child(
+                                sample.map_or_else(|| "—".into(), |s| player::mbps(s.received_bps)),
+                            ),
+                    )
+                    .when(sample.is_some(), |d| {
+                        d.child(value(Some("Mbps".into())).text_color(rgb(MUTED)))
+                    }),
+            )
+            .child(row(
+                "Limite desta conexão",
+                sample.map(|s| format!("{} Mbps", s.limit_kbps / 1000)),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(18.))
+                    .my_2()
+                    .child(fps("Recebido", sample.map(|s| s.received_fps)))
+                    .child(fps("Decodificado", sample.map(|s| s.decoded_fps))),
+            )
+            .child(row(
+                "Quadros perdidos nesta conexão",
+                sample.map(|s| player::frame_count(s.lost_frames)),
+            ))
+            .child(
+                div()
+                    .mt_2()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(label("Limite na próxima conexão"))
+                    .child(self.bitrate_control(true, cx)),
+            )
+    }
+
     pub(super) fn quick_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let pip_blocked = self.next_boost_blocks_pip();
         let measured_fps =
@@ -765,9 +879,6 @@ impl Portal {
             .flex_shrink_0()
             .flex_wrap()
             .gap_1()
-            .when(self.connection_unstable, |d| {
-                d.child(Self::connection_warning())
-            })
             .child(
                 Self::player_pill(
                     player::source_label(self.local_preview, self.status),
@@ -779,9 +890,6 @@ impl Portal {
                 )
                 .px_2(),
             )
-            .when(!self.local_preview && matches!(self.status, 2..=3), |d| {
-                d.child(Self::player_pill(format!("{} Mbps", self.bitrate), None).px_2())
-            })
             .when_some(measured_fps.as_ref(), |d, fps| {
                 d.child(Self::player_pill(fps.clone(), None).px_2())
             });
@@ -909,10 +1017,7 @@ impl Portal {
                     }))
                     .when(!self.local_preview, |d| d.child(stats))
                     .when(!self.local_preview, |d| {
-                        d.child(card(
-                            "Transmissão",
-                            div().child(self.bitrate_control(true, cx)),
-                        ))
+                        d.child(self.transmission_panel(cx))
                     })
                     .child(card("Frame Generation", frame_gen))
                     .when(measured_fps.is_none(), |d| {
