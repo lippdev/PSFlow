@@ -1,0 +1,39 @@
+--- a/src/engine/EngineController.cpp
++++ b/src/engine/EngineController.cpp
+@@ -1314,9 +1314,11 @@
+                 if(fsrMaxGeneratedFramesCap_>0)veyra::log::info("settings",std::format("fsr capability: generatedPerPresent={} => maxMultiplier={}",fsrMaxGeneratedFramesCap_,fsrMaxGeneratedFramesCap_+1));
+             };
+             const auto initialRequested=options.snapshot();
+-            // Only local screen/card capture opens with a provisional graph.
+-            // The source, audio and normal live scheduler are shared by both.
+-            bool captureStarting=(isScreen||physicalCapture)&&!RecentGraphCache::effectsOff(gd)&&
++            // Local replay exercises the same live presentation path without contacting a PS5.
++            const bool remoteVideo=isRemote||(options.captureReplayForTest&&!testReplayAsCard);
++            const bool remoteSrPreparation=remoteVideo&&ring.queue()->GetDesc().Type==D3D12_COMMAND_LIST_TYPE_DIRECT;
++            bool captureStarting=(isScreen||physicalCapture||(remoteSrPreparation&&gd.enableSr&&!gd.enableNr&&!gd.enableFg))&&
++                !RecentGraphCache::effectsOff(gd)&&
+                 ring.queue()->GetDesc().Type==D3D12_COMMAND_LIST_TYPE_DIRECT;
+             int64_t rawFirstPresent=0,lastRawPresent=0;
+             uint64_t firstEnhancedRevision=0;
+@@ -2554,6 +2556,21 @@
+                     drainLivePresentation();
+                     if(graph->hdrOutput()){auto hdrPath=std::filesystem::path(save);hdrPath.replace_extension(L".jxr");if(sink::saveHdrScreenshot(hdrPath.wstring(),ctx,ring,graph->videoFrameResource(out.videoSlot)))saved(hdrPath.wstring(),L"HDR截图已保存："+hdrPath.wstring());else status(L"HDR截图保存失败，请查看日志",false);}else if(!sink::readRgba8(ctx,ring,graph->videoFrameResource(out.videoSlot),result)||!sink::saveImage(save,result,e==L".jpg"||e==L".jpeg",isImage?sink::ImageAlpha::Preserve:sink::ImageAlpha::Opaque))status(L"保存失败（目标文件可能已存在），播放已保留",false);else{saved(save,L"图片已保存："+save);veyra::log::info("image-save",std::format("saved extent={}x{} revision={}",gd.workWidth,gd.workHeight,options.settings.revision));}}
+                     catch(const std::exception& e){veyra::log::warn("image-save",std::format("save exception; retaining session: {}",e.what()));status(L"保存异常，播放已保留；可再次保存",false);}}
++                // Keep consuming and presenting remote frames while the SR provider starts.
++                // Only a graph with no active processing can share this device's core with the worker.
++                if(remoteSrPreparation&&!paused_&&!captureStarting&&
++                   requested.revision!=options.settings.revision&&requested.sr&&!requested.nr&&requested.multiplier==1&&
++                   RecentGraphCache::effectsOff(gd)){
++                    if(retiredCapturePreview||capturePreparation.pending()){
++                        // Allow the previous worker to retire before admitting the next SR request.
++                        requested=options.snapshot();requestedOrder=options.nodeOrder;
++                    }else{
++                        captureStarting=true;
++                        rawFirstPresent=lastRawPresent=0;firstEnhancedRevision=0;rawSurfaceRevealed=false;
++                        startupFallback.reset();startupWarning.clear();startupFailures=0;
++                        std::lock_guard lock(mutex_);snapshot_.captureEnhancementLoading=true;snapshot_.applying=true;
++                    }
++                }
+                 if(captureStarting||capturePreparation.pending()){
+                     // Audio settings may be edited while the model is loading.
+                     // Route the video request to the background graph below,

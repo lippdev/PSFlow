@@ -33,6 +33,10 @@ $env:PORTAL_NATIVE_DIR = "$work/native"
 cargo build --locked
 ```
 
+Na reprodução remota, o player mantém o vídeo original em movimento enquanto prepara a super-resolução em segundo plano ao partir de uma cadeia sem efeitos. A troca ocorre quando o novo processamento está pronto. O FG externo recebe a mesma superfície de vídeo durante a preparação.
+
+Para reproduzir a ativação, compile também o alvo `remote_sr_replay_test` e coloque o executável ao lado das dependências do pacote. Execute `remote_sr_replay_test.exe <vídeo-1080p60> <arquivo-de-log>` com um clipe de pelo menos 20 segundos e uma GPU compatível com RTX Video SR. O teste usa o agendador ao vivo, solicita saída 2560×1440, conta apresentações do vídeo original durante a preparação, espera a primeira apresentação ampliada e exercita cancelamento e reabertura.
+
 Os caminhos acima apontam para prefixos de desenvolvimento x64, não para uma instalação do app:
 
 | Componente | Fonte e versão |
