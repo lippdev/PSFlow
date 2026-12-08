@@ -19,6 +19,21 @@ pub struct Options {
     pub final_only: bool,
     pub hud: bool,
     pub low_delay: bool,
+    share_gpu: bool,
+}
+
+impl Options {
+    pub fn from_settings(backend: u32, values: [f32; 7]) -> Self {
+        let [counter, hud, delay, sr, algorithm, target, motion] = values;
+        // At 8K let DLSS feed Next Boost without real-time preemption from the interpolator.
+        let automatic_dlss_8k = sr != 0. && algorithm == 0. && target == 2. && motion == 2.;
+        Self {
+            final_only: counter != 0.,
+            hud: hud != 0.,
+            low_delay: delay != 0.,
+            share_gpu: backend == 9 && automatic_dlss_8k && delay == 0.,
+        }
+    }
 }
 
 fn reviewed_engine(path: &Path) -> bool {
@@ -33,6 +48,9 @@ fn capture_options(reviewed: bool, hud_installed: bool, options: Options) -> Str
             "link=0\nhud_ai={}\n",
             u8::from(hud_installed && options.hud)
         ));
+        if options.share_gpu {
+            result.push_str("gpu_class=0\n");
+        }
     }
     result
 }
@@ -519,6 +537,26 @@ mod tests {
         assert_eq!(generator(9), Some((2, "Next Boost FG")));
         assert_eq!(generator(10), Some((0, "NVIDIA DLSS MFG")));
         assert_eq!(generator(11), Some((1, "Intel XeSS MFG")));
+    }
+
+    #[test]
+    fn balanced_capture_shares_gpu_only_with_automatic_8k_dlss() {
+        let settings = [0., 0., 0., 1., 0., 2., 2.];
+        let requests_normal = |backend, values, reviewed| {
+            capture_options(reviewed, true, Options::from_settings(backend, values))
+                .lines()
+                .any(|line| line == "gpu_class=0")
+        };
+        assert!(requests_normal(9, settings, true));
+        assert!(!requests_normal(9, settings, false));
+        for generator in [4, 10, 11] {
+            assert!(!requests_normal(generator, settings, true));
+        }
+        for (index, value) in [(2, 1.), (3, 0.), (4, 5.), (5, 1.), (6, 1.)] {
+            let mut changed = settings;
+            changed[index] = value;
+            assert!(!requests_normal(9, changed, true));
+        }
     }
 
     #[test]

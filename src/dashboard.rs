@@ -1569,7 +1569,9 @@ impl Portal {
         match path {
             "srTarget" => "Resolução final exibida na tela após o upscale.",
             "videoSrQuality" => "DLSS entrega nitidez; RTX e FSR oferecem alternativas leves.",
-            "srMotion" => "Como o algoritmo estima movimento entre quadros consecutivos.",
+            "srMotion" => {
+                "Com DLSS SR em 4K, 6K ou 8K, Automático pode acelerar a estimativa de movimento. Fluxo óptico usa o perfil equilibrado."
+            }
             "videoDenoise.luma" => "Suaviza granulação no brilho preservando contornos e texturas.",
             "videoDenoise.chroma" => "Remove manchas de cor típicas de compressão de vídeo.",
             "antiAlias.method" => "SMAA equilibra nitidez e desempenho; DLAA limpa as bordas.",

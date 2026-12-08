@@ -27,3 +27,26 @@ Com a ponte recém-compilada em `PORTAL_NATIVE_DIR` e as dependências no `PATH`
 4. **Cadência:** opcionalmente, inicie todas as condições com `SM_FRAME_LOG=1` no ambiente do processo de teste. O `frames.log` do motor registra chamadas de apresentação com classe `REAL` ou `made`; o log do PSFlow registra FPS e as linhas periódicas de pacing quando a opção é solicitada. Compare taxa-base, p50/p95/p99 dos intervalos e contagem de `REAL`/`made` no mesmo trecho. Registre pares atrasados e frames passados à frente separadamente, sem chamá-los todos de descarte por deadline. ETW interno pode corroborar intervalos por PID/HWND sem provar scanout nem latência input→fóton.
 
 Não compare apenas FPS final. Com menos atraso de fila e mais sintéticos perdidos, pode haver uma troca de fluidez por atraso no próprio pipeline. Medir input→fóton exige estímulo e leitura física fora desses logs.
+
+## DLSS SR com Next Boost FG
+
+Em **Super-resolução**, selecione **DLSS** e **Fonte de movimento → Automático**. Em 4K, 6K e 8K, o player pede o perfil rápido do fluxo óptico NVIDIA quando usa uma única etapa de DLSS SR, com NR, DLAA e geração interna desligados. O modelo DLSS escolhido continua ativo. A estimativa de movimento pode diferir em contornos móveis. **Fluxo óptico** mantém a estimativa equilibrada. Em 5K, o perfil rápido testado levou 16,24–16,30 ms até o quadro ficar pronto, contra 15,96–15,97 ms com o equilibrado. O player conserva o equilibrado nesse alvo.
+
+Com **Next Boost FG**, DLSS em 8K e movimento automático, a fila equilibrada pede prioridade normal de GPU ao motor de captura 1.1.1. Isso dá mais tempo de GPU ao player que produz os quadros reais. A opção **Fila · menor atraso** mantém a prioridade do gerador e pede a fila curta. A prioridade se aplica apenas ao processo de captura desta sessão.
+
+### Medição na RTX 3070
+
+O teste usou o player com vídeo local 1080p60, DLSS modelo K, Next Boost FG 2× e janela de captura de 1150×680. O alvo de DLSS é a resolução processada antes de apresentar a imagem nessa janela. Cada intervalo contém duas rodadas. Os FPS incluem os quadros reais e os gerados nas chamadas de apresentação do Next Boost.
+
+| Alvo e métrica | Anterior | Otimizado |
+| --- | ---: | ---: |
+| 4K · P95 até o quadro ficar pronto | 12,17–12,25 ms | 11,55–11,73 ms |
+| 6K · P95 até o quadro ficar pronto | 25,37–27,04 ms | 18,56–19,45 ms |
+| 8K · FPS de saída sob carga | 95,48–96,16 | 101,09–101,50 |
+| 8K · atraso mediano frente ao horário previsto pelo gerador | 11,77–12,64 ms | 20,45–20,89 ms |
+
+Em 4K e 6K a saída permaneceu em cerca de 120 FPS. No ensaio de 8K, a ordem foi versão anterior, alteração de fluxo isolada, versão com as duas alterações duas vezes, fluxo isolado e versão anterior. Uma nova comparação em ordem inversa com o pacote final mediu 109,59 FPS na versão anterior e 111,10 FPS na nova. O atraso de fase passou de 9,01 para 17,17 ms nesse par. Rodadas em que outra janela ocultou o gerador foram descartadas. Os resultados cobrem o arquivo local nesta placa.
+
+Para repetir, mantenha o mesmo clipe, janela, perfil e trecho, deixe o player à frente e inicie com `SM_FRAME_LOG=1`. Use um perfil novo por rodada. Ao fechar o player, copie o `stream.log` desse perfil e o `%LOCALAPPDATA%/MFG SUPER MOTION/Engine/frames.log` para o mesmo diretório antes da próxima sessão.
+
+Execute `python scripts/medir-dlss-next-boost.py rodada-A rodada-B` para gerar um CSV. O relatório verifica os identificadores das janelas, a criação do DLSS, o fluxo NVIDIA e o gerador 2×. Calcula a mediana das amostras de `gpuReadyP95Ms` entre os quadros 240 e 1100 e conta as apresentações reais e geradas entre os segundos 5 e 17 da captura. O atraso de fase vem do relógio interno do Next Boost.

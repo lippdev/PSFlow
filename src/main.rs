@@ -183,7 +183,7 @@ struct Portal {
     pair_step: PairStep,
     pair_help_open: bool,
     fields: Vec<quality::Field>,
-    next_boost_option_indices: [usize; 3],
+    next_boost_option_indices: [usize; 7],
     values: Vec<f32>,
     page: Page,
     inputs: [String; 3],
@@ -293,8 +293,16 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
-        let next_boost_option_indices = ["finalFpsOnly", "nextBoostHud", "nextBoostLowDelay"]
-            .map(|path| fields.iter().position(|f| f.path == path).unwrap());
+        let next_boost_option_indices = [
+            "finalFpsOnly",
+            "nextBoostHud",
+            "nextBoostLowDelay",
+            "sr",
+            "videoSrQuality",
+            "srTarget",
+            "srMotion",
+        ]
+        .map(|path| fields.iter().position(|f| f.path == path).unwrap());
         let panel_stage = player::panel_stage();
         cx.spawn(async move |this, cx| {
             loop {
@@ -445,7 +453,7 @@ impl Portal {
                             } else {
                                 0
                             };
-                            let options = p.next_boost_options();
+                            let options = p.next_boost_options(backend);
                             if p.next_boost_fg.tick(
                                 &root,
                                 hwnd,
@@ -1265,18 +1273,15 @@ impl Portal {
             0
         };
         self.next_boost_fg
-            .blocks_pip(wanted, backend, self.next_boost_options(), || {
+            .blocks_pip(wanted, backend, self.next_boost_options(backend), || {
                 next_boost_fg::runtime(backend).is_ok()
             })
     }
-    fn next_boost_options(&self) -> next_boost_fg::Options {
-        let [final_only, hud, low_delay] =
-            self.next_boost_option_indices.map(|i| self.values[i] > 0.);
-        next_boost_fg::Options {
-            final_only,
-            hud,
-            low_delay,
-        }
+    fn next_boost_options(&self, backend: u32) -> next_boost_fg::Options {
+        next_boost_fg::Options::from_settings(
+            backend,
+            self.next_boost_option_indices.map(|i| self.values[i]),
+        )
     }
     fn dialog_fields(&self) -> &'static [usize] {
         if self.page == Page::Login {

@@ -268,6 +268,13 @@ API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
             q.frameGenerationBackend=engine::EnhancementSettings{}.frameGenerationBackend;
             q.multiplier=1;
         }
+        // Only enable the fast estimator at targets with a measured player benefit.
+        const auto target=q.srTarget;
+        const bool fastMotionTarget=target==pipeline::SrTarget::Uhd4K ||
+            target==pipeline::SrTarget::Uhd6K || target==pipeline::SrTarget::Uhd8K;
+        if(q.sr && q.videoSrQuality==0 && q.srMotion==engine::MotionSource::Automatic &&
+           fastMotionTarget && !q.dualSrEnabled && !q.nr && !q.usesDlaa() && q.multiplier==1)
+            q.flow=engine::FlowQuality::Performance;
         if(q.frameGenerationBackend==engine::FrameGenerationBackend::Vfg){
             q.hudLock=q.hudLock&&q.multiplier>1;
             q.dynamicHud=q.subtitleHold=q.hudLock;
