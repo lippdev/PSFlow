@@ -1,5 +1,6 @@
 use super::*;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 // A short sweep shares the page transition clock. The field is static at rest.
 fn dot_band(tint: u32, progress: f32) -> impl IntoElement {
@@ -100,9 +101,38 @@ fn icon(path: &'static str, color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
-thread_local! {
-    static BRAND_MARK: std::sync::Arc<Image> = std::sync::Arc::new(Image::from_bytes(
-        ImageFormat::Png, include_bytes!("../assets/psflow-logo.png").to_vec()));
+struct BrandMark;
+
+impl Asset for BrandMark {
+    type Source = u32;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(side: u32, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move {
+            let original = image::load_from_memory_with_format(
+                include_bytes!("../assets/psflow-logo.png"),
+                image::ImageFormat::Png,
+            )?;
+            let mut pixels = original
+                .resize_exact(side, side, image::imageops::FilterType::Lanczos3)
+                .into_rgba8();
+            // GPUI uploads RenderImage textures in BGRA order.
+            for pixel in pixels.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+        }
+    }
+}
+
+fn brand_mark(side: f32) -> Img {
+    img(move |window: &mut Window, cx: &mut App| {
+        let physical_side = (side * window.scale_factor()).round().max(1.) as u32;
+        window.use_asset::<BrandMark>(&physical_side, cx)
+    })
+    .size(px(side))
+    .flex_shrink_0()
+    .object_fit(ObjectFit::Contain)
 }
 
 impl Portal {
@@ -642,11 +672,7 @@ impl Portal {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(
-                                img(BRAND_MARK.with(Clone::clone))
-                                    .size(px(32.))
-                                    .object_fit(ObjectFit::Contain),
-                            )
+                            .child(brand_mark(32.))
                             .child(
                                 div()
                                     .flex()
@@ -2320,11 +2346,7 @@ impl Portal {
                     .gap_3()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(
-                        img(BRAND_MARK.with(Clone::clone))
-                            .size(px(36.))
-                            .object_fit(ObjectFit::Contain),
-                    )
+                    .child(brand_mark(48.))
                     .child(
                         div()
                             .child(
