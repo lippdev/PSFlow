@@ -65,7 +65,7 @@ fn write_capture_config(
 ) -> std::io::Result<()> {
     let common = concat!(
         "mfg=1\nratio=0\nadaptive=0\nstill=1\n",
-        "msm_ai=0\nmsm_search=1\ngpu=-1\nsync=1\n",
+        "msm_ai=0\nmsm_search=1\ngpu=-1\nsync=2\n",
         "upscaler=0\ncapture_api=1\nwindow_mode=2\nsource=0\ndelay=0\n"
     );
     let owner = std::process::id();
@@ -666,6 +666,7 @@ mod tests {
                 "capture_api=1",
                 "source=0",
                 "window_mode=2",
+                "sync=2",
                 "link=0",
             ] {
                 assert_eq!(
@@ -763,6 +764,7 @@ mod tests {
             for line in [
                 "generator=0",
                 "capture_api=1",
+                "sync=2",
                 "hwnd=4660",
                 "queue=1",
                 "link=0",
