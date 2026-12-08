@@ -2387,18 +2387,15 @@ impl Portal {
                 cx,
             ))
             .child(
-                Self::nav_item(
-                    40_001,
-                    "Qualidade de imagem",
-                    false,
-                    false,
-                    None,
-                    Action::Page(Page::Quality),
-                    cx,
-                )
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(MUTED)),
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(12.))
+                    .min_h(px(40.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(MUTED))
+                    .child("Qualidade de imagem"),
             )
             .child(nested)
             .child(Self::nav_item(

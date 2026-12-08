@@ -54,6 +54,7 @@ dialog::backdrop{background:#05060994}dialog h3{margin-bottom:15px}dialog input{
 main {width:100%;max-width:1360px;padding:clamp(24px,4vw,62px) clamp(16px,3vw,48px)}
 main>header p {margin-bottom:clamp(18px,2.5vw,32px);max-width:46ch}
 aside button {min-height:43px;line-height:1.2}
+.nav-section {grid-column:1/-1;margin:8px 10px 2px;color:#aaa;font-size:13px;font-weight:600}
 aside strong {letter-spacing:-.03em}
 .cards {gap:clamp(12px,1.5vw,24px)}
 .console {padding:clamp(15px,2vw,28px);gap:22px}
@@ -136,7 +137,7 @@ main h1:focus:not(:focus-visible){outline:none}
   #setup input{font-size:16px}
 }
 </style>
-<div id="app" class="unpaired"><aside><strong><i data-i="brand"></i>PSFlow</strong><button aria-current="page" data-page="0"><i data-i="home"></i>Visão geral</button><button data-page="1"><i data-i="sliders"></i>Qualidade de imagem</button><button data-page="3"><i data-i="sliders"></i>DLSS 5</button><button data-page="4"><i data-i="play"></i>Frame Generation</button><button data-page="2"><i data-i="gear"></i>Configurações</button><small>v0.1.0</small></aside>
+<div id="app" class="unpaired"><aside><strong><i data-i="brand"></i>PSFlow</strong><button aria-current="page" data-page="0"><i data-i="home"></i>Visão geral</button><h2 class="nav-section">Qualidade de imagem</h2><button data-page="1"><i data-i="sliders"></i>Filtros e Upscale</button><button data-page="3"><i data-i="sliders"></i>DLSS 5</button><button data-page="4"><i data-i="play"></i>Frame Generation</button><button data-page="2"><i data-i="gear"></i>Configurações</button><small>v0.1.0</small></aside>
 <main data-view="overview"><header><h1 tabindex="-1">Remote Play</h1><p id="sub">Conecte-se ao seu PlayStation 5.</p></header><div class="cards">
 <section class="console"><div class="identity"><div class="pad"><i data-i="pad"></i></div><div><h2>PlayStation 5</h2><p><b class="dot"></b><span id="state">Vinculado · Ligado</span></p><small>IP: 192.168.0.114</small></div></div><div class="actions"><button class="primary" id="connect"><i data-i="play"></i><span>Conectar</span></button><button id="wake"><i data-i="power"></i>Acordar console</button></div></section>
 <section id="quality"><div class="heading"><i data-i="sliders"></i><h3>Qualidade de imagem</h3></div><label class="row"><span>Bitrate<span class="setting-detail">Limite de dados da transmissão.</span></span> <select id="rate"></select></label><div class="row"><span>DLSS 5<span class="setting-detail">Melhora a nitidez da imagem.</span></span><button class="switch" role="switch" aria-label="DLSS 5" data-effect="nr" aria-checked="false"></button></div><div class="row"><span>Frame Generation<span class="setting-detail">Gera quadros intermediários para suavizar o movimento.</span></span><button class="switch" role="switch" aria-label="Frame Generation" data-effect="fg" aria-checked="false"></button></div></section></div>
@@ -175,7 +176,7 @@ document.addEventListener('click', event => {
 const say=t=>q('.status').textContent=t;
 const pages = [
   ['overview', 'Remote Play', 'Conecte-se ao seu PlayStation 5.'],
-  ['quality', 'Qualidade de imagem', ''],
+  ['quality', 'Filtros e Upscale', ''],
   ['settings', 'Configurações', 'Encontre e vincule seu PlayStation 5 pela rede local.'],
   ['dlss', 'DLSS 5', 'Para reduzir o trabalho da GPU, aplique o DLSS antes do upscaling.'],
   ['fg', 'Frame Generation', '']
