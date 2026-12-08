@@ -10,7 +10,6 @@ use std::{
 };
 
 const TOGGLE: Duration = Duration::from_millis(120);
-const NAV: Duration = Duration::from_millis(180);
 const DRAWER: Duration = Duration::from_millis(240);
 const POPUP: Duration = Duration::from_millis(180);
 const CONTENT: Duration = Duration::from_millis(240);
@@ -400,7 +399,6 @@ pub(super) struct Motion {
     pointer: bool,
     active: Cell<bool>,
     content: Tween,
-    nav: [Option<Tween>; 2],
     switches: RefCell<BTreeMap<usize, Tween>>,
 }
 
@@ -413,7 +411,6 @@ impl Default for Motion {
             pointer: false,
             active: Cell::new(false),
             content: Tween::at(1., now),
-            nav: [None; 2],
             switches: RefCell::default(),
         }
     }
@@ -434,7 +431,6 @@ impl Motion {
         self.active.set(false);
         if !enabled {
             self.content = Tween::at(1., self.now);
-            self.nav = [None; 2];
             self.switches.get_mut().clear();
         }
     }
@@ -475,19 +471,6 @@ impl Motion {
         }
     }
 
-    pub(super) fn nav_marker(&mut self, rail: usize, target: Option<f32>) -> Option<Pixels> {
-        self.nav[rail] = target.map(|target| {
-            let mut marker = self.nav[rail].unwrap_or_else(|| Tween::at(target, self.now));
-            if self.enabled && self.pointer {
-                marker.retarget(target, self.now, NAV);
-                marker
-            } else {
-                Tween::at(target, self.now)
-            }
-        });
-        self.nav[rail].map(|marker| px(self.sample(marker, NAV)))
-    }
-
     pub(super) fn toggle_offset(&self, id: usize, enabled: bool) -> Pixels {
         let target = if enabled { 18. } else { 0. };
         let mut switches = self.switches.borrow_mut();
@@ -514,16 +497,16 @@ mod tests {
     #[test]
     fn retargeting_in_both_directions_starts_at_the_painted_position() {
         let start = Instant::now();
-        let halfway = start + NAV / 2;
+        let halfway = start + TOGGLE / 2;
         let mut value = Tween::at(0., start);
-        value.retarget(41., start, NAV);
-        let painted = value.value(halfway, NAV);
+        value.retarget(41., start, TOGGLE);
+        let painted = value.value(halfway, TOGGLE);
         assert!((0. ..41.).contains(&painted));
-        value.retarget(0., halfway, NAV);
-        assert_eq!(value.value(halfway, NAV), painted);
-        let finish = halfway + NAV;
-        assert_eq!(value.value(finish, NAV), 0.);
-        assert!(!value.active(finish, NAV));
+        value.retarget(0., halfway, TOGGLE);
+        assert_eq!(value.value(halfway, TOGGLE), painted);
+        let finish = halfway + TOGGLE;
+        assert_eq!(value.value(finish, TOGGLE), 0.);
+        assert!(!value.active(finish, TOGGLE));
     }
 
     #[test]
