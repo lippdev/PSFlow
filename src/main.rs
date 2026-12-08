@@ -2164,7 +2164,15 @@ impl Render for Portal {
             .px(px(gutter))
             .pt(px(if compact || height <= 740. { 24. } else { 40. }))
             .pb(px(if compact || height <= 740. { 32. } else { 48. }));
-        let (title, intro) = match if waiting { Page::Session } else { page } {
+        let show_overview_header = waiting
+            || (page == Page::Stream
+                && !live
+                && (self.local_preview || session != chrome::Session::Failed));
+        let (title, intro) = match if show_overview_header {
+            Page::Session
+        } else {
+            page
+        } {
             Page::Session => (
                 "Remote Play.",
                 "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
@@ -2272,6 +2280,7 @@ impl Render for Portal {
             Page::Dlss => col = col.child(self.dlss_page(split, cx)),
             Page::FrameGen => col = col.child(self.fg_page(cx)),
         }
+        let (offset, opacity) = self.chrome.content_entrance(page == Page::Stream);
         let root = div()
             .relative()
             .track_focus(&self.focus)
@@ -2293,7 +2302,7 @@ impl Render for Portal {
                             cx,
                         ))
                     })
-                    .child(col.opacity(self.chrome.content_opacity())),
+                    .child(col.relative().top(offset).opacity(opacity)),
             )
             .when(self.player_rect.is_some(), |root| {
                 root.child(self.playback_chrome(cx))

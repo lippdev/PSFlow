@@ -136,9 +136,22 @@ main h1:focus:not(:focus-visible){outline:none}
   #setup .steps{flex-wrap:wrap;margin-right:34px}
   #setup input{font-size:16px}
 }
+.page-wave {
+  position:relative; height:17px; overflow:hidden; margin-block:12px 16px;
+  mask:radial-gradient(circle at 1px 1px,#000 1px,transparent 1.5px) 0 0 / 5px 5px;
+  background:#bfa5ff20;
+}
+.page-wave::before {
+  content:""; position:absolute; inset:0 -280px 0 0;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='17' viewBox='0 0 280 17'%3E%3Cpath d='M-70 8.5Q-35 -5 0 8.5T70 8.5T140 8.5T210 8.5T280 8.5T350 8.5' stroke='%23bfa5ff' stroke-width='5' fill='none'/%3E%3C/svg%3E") repeat-x;
+}
+@media(prefers-reduced-motion:no-preference){
+  .page-wave::before {animation:page-wave 3.2s linear infinite}
+}
+@keyframes page-wave {from{transform:translateX(-280px)}to{transform:translateX(0)}}
 </style>
 <div id="app" class="unpaired"><aside><strong><i data-i="brand"></i>PSFlow</strong><button aria-current="page" data-page="0"><i data-i="home"></i>Visão geral</button><h2 class="nav-section">Qualidade de imagem</h2><button data-page="1"><i data-i="sliders"></i>Filtros e Upscale</button><button data-page="3"><i data-i="sliders"></i>DLSS 5</button><button data-page="4"><i data-i="play"></i>Frame Generation</button><button data-page="2"><i data-i="gear"></i>Configurações</button><small>v0.1.0</small></aside>
-<main data-view="overview"><header><h1 tabindex="-1">Remote Play</h1><p id="sub">Conecte-se ao seu PlayStation 5.</p></header><div class="cards">
+<main data-view="overview"><header><h1 tabindex="-1">Remote Play</h1><p id="sub">Conecte-se ao seu PlayStation 5.</p></header><div class="page-wave" aria-hidden="true"></div><div class="cards">
 <section class="console"><div class="identity"><div class="pad"><i data-i="pad"></i></div><div><h2>PlayStation 5</h2><p><b class="dot"></b><span id="state">Vinculado · Ligado</span></p><small>IP: 192.168.0.114</small></div></div><div class="actions"><button class="primary" id="connect"><i data-i="play"></i><span>Conectar</span></button><button id="wake"><i data-i="power"></i>Acordar console</button></div></section>
 <section id="quality"><div class="heading"><i data-i="sliders"></i><h3>Qualidade de imagem</h3></div><label class="row"><span>Bitrate<span class="setting-detail">Limite de dados da transmissão.</span></span> <select id="rate"></select></label><div class="row"><span>DLSS 5<span class="setting-detail">Melhora a nitidez da imagem.</span></span><button class="switch" role="switch" aria-label="DLSS 5" data-effect="nr" aria-checked="false"></button></div><div class="row"><span>Frame Generation<span class="setting-detail">Gera quadros intermediários para suavizar o movimento.</span></span><button class="switch" role="switch" aria-label="Frame Generation" data-effect="fg" aria-checked="false"></button></div></section></div>
 <div class="effect-panels" id="effects" hidden></div>
@@ -182,8 +195,11 @@ const pages = [
   ['fg', 'Frame Generation', '']
 ];
 const main = q('main');
+let pageEntrance;
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+motionPreference.addEventListener('change', () => pageEntrance?.cancel());
 all('[data-page]').forEach(button => {
-  button.onclick = () => {
+  button.onclick = event => {
     const index = Number(button.dataset.page);
     if (button.hasAttribute('aria-current')) return;
     q('[aria-current="page"]').removeAttribute('aria-current');
@@ -201,7 +217,12 @@ all('[data-page]').forEach(button => {
     q('#fg-panel').hidden = index !== 4;
     say('');
     q('main h1').focus({preventScroll:true});
-
+    pageEntrance?.cancel();
+    if (event.detail && !motionPreference.matches) {
+      pageEntrance = main.animate([
+        {opacity:.54,transform:'translateY(14px)'}, {opacity:1,transform:'translateY(0)'}
+      ], {duration:240,easing:'cubic-bezier(.22,1,.36,1)'});
+    }
   };
 });
 let live=false;q('#connect').onclick=()=>{if(!address){openPair();return} live=!live;q('#connect span').textContent=live?'Desconectar':'Conectar';q('#state').textContent=live?'Sessão simulada':'Vinculado · Ligado'};q('#wake').onclick=()=>say('O console de demonstração já está ligado.');q('#scan').onclick = () => {

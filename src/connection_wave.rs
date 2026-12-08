@@ -58,10 +58,8 @@ impl ConnectionWave {
             });
         }
     }
-}
 
-impl Render for ConnectionWave {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn band(&self, moving: bool) -> impl IntoElement + use<> {
         let phase = self.phase;
         let started = self.started;
         let offset = self.offset;
@@ -71,7 +69,7 @@ impl Render for ConnectionWave {
                 if !window.content_mask().bounds.intersects(&bounds) {
                     return;
                 }
-                let animate = super::chrome::animations_enabled();
+                let animate = moving && super::chrome::animations_enabled();
                 let now = Instant::now();
                 let tint = match phase {
                     Phase::Ready => super::ACCENT,
@@ -86,7 +84,7 @@ impl Render for ConnectionWave {
                 let angle = time.fract() as f32 * std::f32::consts::TAU;
                 let width = f32::from(bounds.size.width);
                 let front = match phase {
-                    Phase::Confirmed(start) => {
+                    Phase::Confirmed(start) if animate => {
                         Some((now - start).as_secs_f32() / HANDOFF.as_secs_f32())
                     }
                     _ => None,
@@ -113,6 +111,12 @@ impl Render for ConnectionWave {
         .w_full()
         .h(px(17.))
         .flex_shrink_0()
+    }
+}
+
+impl Render for ConnectionWave {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.band(true)
     }
 }
 
