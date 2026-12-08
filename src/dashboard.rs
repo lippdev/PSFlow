@@ -2231,9 +2231,7 @@ impl Portal {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
-                    .when(active, |d| d.bg(rgb(ACCENT)))
-                    .child(icon(glyph, if active { ACCENT_INK } else { MUTED })),
+                    .child(icon(glyph, if active { ACCENT } else { MUTED })),
             )
             .child(div().flex_1().child(label))
     }
