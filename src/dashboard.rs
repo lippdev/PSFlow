@@ -47,6 +47,18 @@ fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
     (min + ((max - min) * ratio.clamp(0., 1.) / step).round() * step).clamp(min, max)
 }
 
+fn fg_field_visible(path: &str, backend: u32) -> bool {
+    let external = backend >= next_boost_fg::FIRST_EXTERNAL;
+    match path {
+        "frameGenerationBackend" | "multiplier" => true,
+        "finalFpsOnly" | "nextBoostHud" | "nextBoostLowDelay" => external,
+        "vfgQuality" | "vfgAutoRegulate" => backend == 4,
+        "fgMotion" => !external && !matches!(backend, 4 | 6 | 7),
+        "hudLock" => !external && backend != 1,
+        _ => !external,
+    }
+}
+
 pub(super) struct Assets;
 
 const ICONS: &[(&str, &[u8])] = &[
@@ -405,16 +417,18 @@ impl Portal {
             .size(px(12.))
             .flex_shrink_0(),
         );
-        let full = matches!(spec, chrome::MenuSpec::Mode { .. })
-            || quick
-                && matches!(spec, chrome::MenuSpec::Setting { field, .. } if self.fields[field].path == "frameGenerationBackend");
+        let mode = matches!(spec, chrome::MenuSpec::Mode { .. });
+        let fg_select = matches!(spec, chrome::MenuSpec::Setting { field, .. } if self.fields[field].group == "Frame Generation");
+        let full = quick
+            && (mode
+                || matches!(spec, chrome::MenuSpec::Setting { field, .. } if self.fields[field].path == "frameGenerationBackend"));
         let wrapper = div()
             .relative()
             .when(!quick, |d| d.flex_shrink_0())
             .when(quick, |d| d.min_w_0().max_w_full())
             .when(full, |d| d.w_full())
-            .when(matches!(spec, chrome::MenuSpec::Mode { .. }), |d| {
-                d.max_w(px(380.))
+            .when(!quick && (mode || fg_select), |d| {
+                d.w(px(224.)).max_w_full()
             })
             .child(trigger);
         let Some(open) = painted else {
@@ -1126,22 +1140,7 @@ impl Portal {
             }
             let value = self.values[i];
             let applicable = match field.path {
-                _ if group == "Frame Generation" && backend >= next_boost_fg::FIRST_EXTERNAL => {
-                    matches!(
-                        field.path,
-                        "frameGenerationBackend"
-                            | "multiplier"
-                            | "finalFpsOnly"
-                            | "nextBoostHud"
-                            | "nextBoostLowDelay"
-                    )
-                }
-                "finalFpsOnly" | "nextBoostHud" | "nextBoostLowDelay" => {
-                    backend >= next_boost_fg::FIRST_EXTERNAL
-                }
-                "vfgQuality" | "vfgAutoRegulate" => backend == 4,
-                "fgMotion" => !matches!(backend, 4 | 6 | 7),
-                "hudLock" => backend != 1,
+                _ if field.group == "Frame Generation" => fg_field_visible(field.path, backend),
                 "antiAlias.quality" => aa_method <= 1,
                 "antiAlias.temporal" => aa_method == 1,
                 "antiAlias.historyWeight" | "antiAlias.historyRejection" => {
@@ -1155,37 +1154,50 @@ impl Portal {
             }
             let external = backend >= next_boost_fg::FIRST_EXTERNAL;
             if field.path == "frameGenerationBackend" {
-                let choices = ["Interno", "Externo · Captura Next Boost"];
+                let choices = ["Interno", "Externo · Next Boost"];
                 let selected = usize::from(external);
-                body = body.child(
+                let mode_row = if quick {
                     div()
-                        .relative()
                         .flex()
                         .flex_col()
                         .items_start()
-                        .gap_2()
-                        .py_2()
-                        .when(quick, |d| d.gap_1().py_1())
+                        .gap_1()
+                        .py_1()
                         .border_b_1()
                         .border_color(rgb(BORDER))
-                        .child(if quick {
-                            Self::row_copy("Modo", "")
+                        .child(Self::row_copy("Modo", "").flex_none())
+                } else {
+                    Self::fg_row(
+                        "Modo de geração",
+                        if external {
+                            "O Next Boost captura o vídeo final do PSFlow."
                         } else {
-                            Self::row_copy("Modo de aplicação", "Interno integra direto no pipeline; Externo captura o vídeo final.")
-                        })
-                        .child(self.select_menu(
-                            Self::button_base(31_000, Action::OpenMenu(chrome::MenuSpec::Mode { field: i }), cx)
-                                .child(div().min_w_0().child(choices[selected]))
-                                .w_full()
-                                .max_w(px(380.))
-                                .when(quick, |d| d.min_w_0().min_h(px(31.)).px_2().text_size(px(13.)))
-                                .justify_between(),
+                            "O PSFlow gera os quadros durante o processamento do vídeo."
+                        },
+                    )
+                };
+                body = body.child(
+                    mode_row.relative().child(
+                        self.select_menu(
+                            Self::button_base(
+                                31_000,
+                                Action::OpenMenu(chrome::MenuSpec::Mode { field: i }),
+                                cx,
+                            )
+                            .child(div().min_w_0().child(choices[selected]))
+                            .w_full()
+                            .max_w(px(380.))
+                            .when(quick, |d| {
+                                d.min_w_0().min_h(px(31.)).px_2().text_size(px(13.))
+                            })
+                            .justify_between(),
                             chrome::MenuSpec::Mode { field: i },
                             selected,
                             choices,
                             quick,
                             cx,
-                        )),
+                        ),
+                    ),
                 );
             }
             let (label, options): (&str, &[&str]) = match field.path {
@@ -1329,6 +1341,28 @@ impl Portal {
                 } else {
                     self.next_boost_fg.queue_status()
                 };
+                if !quick {
+                    let (title, detail) = if hud {
+                        (
+                            "Proteção do HUD",
+                            "Preserva os elementos da interface do jogo. Alterar reinicia a captura.",
+                        )
+                    } else {
+                        ("Fila de baixa latência", Self::field_hint(field.path))
+                    };
+                    body = body.child(Self::fg_row(title, detail).child(Self::switch(
+                        i * 2 + 1,
+                        on,
+                        Action::Change(i, if on { -1. } else { 1. }),
+                        Some(&self.chrome),
+                        cx,
+                    )));
+                    if !status.is_empty() && status != "Desligada" {
+                        body =
+                            body.child(div().py_1().text_sm().text_color(rgb(MUTED)).child(status));
+                    }
+                    continue;
+                }
                 let row = div()
                     .w_full()
                     .min_w_0()
@@ -1403,6 +1437,8 @@ impl Portal {
                             .when(stack, |d| d.flex_none())
                             .when(field.path == "multiplier", |d| d.min_w(px(88.))),
                     )
+            } else if group == "Frame Generation" {
+                Self::fg_row(label, Self::field_hint(field.path))
             } else {
                 Self::setting_row(label, Self::field_hint(field.path))
             };
@@ -1447,6 +1483,9 @@ impl Portal {
                             .when(field.path == "frameGenerationBackend", |d| d.w_full())
                     })
                     .justify_between()
+                    .when(!quick && group == "Frame Generation", |d| {
+                        d.min_w_0().w_full()
+                    })
                     .when(!quick, |trigger| {
                         trigger.focus(|d| d.shadow(chrome::focus_ring()))
                     });
@@ -1537,6 +1576,24 @@ impl Portal {
             .border_b_1()
             .border_color(rgb(BORDER))
             .child(Self::row_copy(title, detail))
+    }
+
+    fn fg_row(title: &'static str, detail: &'static str) -> Div {
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .py_3()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                Self::row_copy(title, detail)
+                    .flex_basis(px(185.))
+                    .max_w_full(),
+            )
     }
 
     fn field_hint(path: &str) -> &'static str {
@@ -2029,30 +2086,67 @@ impl Portal {
                 .child(self.effect_fields(layers[active], |f| !NR_PRIMARY.contains(&f.path), cx)))
     }
 
-    pub(super) fn fg_page(&self, split: bool, cx: &Context<Self>) -> Div {
-        const PRIMARY: &[&str] = &[
-            "frameGenerationBackend",
-            "multiplier",
-            "fgMotion",
-            "vfgQuality",
-            "finalFpsOnly",
-            "nextBoostHud",
-            "nextBoostLowDelay",
-        ];
+    pub(super) fn fg_page(&self, cx: &Context<Self>) -> Div {
+        const PRIMARY: &[&str] = &["frameGenerationBackend", "multiplier"];
         let backend = self.setting_value("frameGenerationBackend") as u32;
-        let controls = self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx)
-            .when(backend == 4, |d| d.child(
-                div().mt(px(12.)).p_3().border_l_2().border_color(rgb(ACCENT))
-                    .bg(rgb(0x18191d)).text_size(px(12.5)).text_color(rgb(FOCUS))
-                    .child("6× a 8× são opções experimentais. A taxa atingida depende do hardware.")))
-            .when(backend < next_boost_fg::FIRST_EXTERNAL, |d| d.child(
-                self.advanced(42_060, "fg", "Ajustes adicionais de Frame Generation",
-                    || self.effect_fields("Frame Generation", |f| !PRIMARY.contains(&f.path), cx), cx)));
-        div().flex().flex_col().child(self.effect_health(true)).child(Self::flow_layout(
-            Self::flow_lead("Interpolação de quadros",
-                "Gera quadros intermediários entre os frames reais do PS5 para deixar o movimento mais fluido em monitores de alta taxa de atualização.",
-                Some(self.master("multiplier", cx))),
-            Self::dim_controls(controls, self.setting_value("multiplier") > 1.), split, false))
+        let enabled = self.setting_value("multiplier") > 1.;
+        let master = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .pb_3()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .font_family(DISPLAY_FONT)
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Gerar quadros intermediários"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child(if enabled { "Ligado" } else { "Desligado" })
+                    .child(self.master("multiplier", cx)),
+            );
+        let external = backend >= next_boost_fg::FIRST_EXTERNAL;
+        let panel =
+            panel_surface()
+                .p_4()
+                .child(master)
+                .child(self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx))
+                .when(backend == 4, |d| {
+                    d.child(
+                        div().py_2().text_sm().text_color(rgb(MUTED)).child(
+                            "6× a 8× são experimentais. A taxa atingida depende do hardware.",
+                        ),
+                    )
+                })
+                .child(self.advanced(
+                    42_060,
+                    "fg",
+                    if external {
+                        "Opções de captura"
+                    } else {
+                        "Ajustes do gerador"
+                    },
+                    || self.effect_fields("Frame Generation", |f| !PRIMARY.contains(&f.path), cx),
+                    cx,
+                ));
+        div()
+            .flex()
+            .flex_col()
+            .child(self.effect_health(true))
+            .child(panel)
     }
 
     pub(super) fn search_results(&self, page: Page, cx: &Context<Self>) -> Div {
@@ -2062,8 +2156,15 @@ impl Portal {
             Page::FrameGen => ResetScope::FrameGen,
             _ => ResetScope::Filters,
         };
+        let backend = self.setting_value("frameGenerationBackend") as u32;
         let matches = |f: &quality::Field| {
+            if page == Page::FrameGen && !fg_field_visible(f.path, backend) {
+                return false;
+            }
             f.label.to_lowercase().contains(&query)
+                || (f.path == "frameGenerationBackend"
+                    && "modo de geração gerador".contains(&query))
+                || (f.path == "nextBoostLowDelay" && "fila de baixa latência".contains(&query))
                 || f.path.to_lowercase().contains(&query)
                 || f.group.to_lowercase().contains(&query)
                 || Self::field_hint(f.path).to_lowercase().contains(&query)
@@ -2787,7 +2888,20 @@ impl Portal {
 
 #[cfg(test)]
 mod tests {
-    use super::range_value;
+    use super::{fg_field_visible, range_value};
+
+    #[test]
+    fn frame_generation_search_and_sections_show_only_applicable_controls() {
+        let capture = crate::next_boost_fg::FIRST_EXTERNAL;
+        for path in ["frameGenerationBackend", "multiplier"] {
+            assert!(fg_field_visible(path, 4) && fg_field_visible(path, capture));
+        }
+        for path in ["nextBoostHud", "nextBoostLowDelay", "finalFpsOnly"] {
+            assert!(fg_field_visible(path, capture) && !fg_field_visible(path, 4));
+        }
+        assert!(fg_field_visible("vfgQuality", 4) && !fg_field_visible("vfgQuality", capture));
+        assert!(fg_field_visible("fgMotion", 1) && !fg_field_visible("fgMotion", 4));
+    }
 
     #[test]
     fn range_pointer_respects_field_steps_and_bounds() {

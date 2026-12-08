@@ -2270,7 +2270,7 @@ impl Render for Portal {
             }
             Page::Quality => col = col.child(self.filters_page(split, cx)),
             Page::Dlss => col = col.child(self.dlss_page(split, cx)),
-            Page::FrameGen => col = col.child(self.fg_page(split, cx)),
+            Page::FrameGen => col = col.child(self.fg_page(cx)),
         }
         let root = div()
             .relative()

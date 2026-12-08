@@ -658,29 +658,35 @@ function updateAA() {
 aaMethod.onchange = aaTemporal.onchange = updateAA;
 updateAA();
 
-const fgGroup = addSection('#fg-panel','Interpolação de quadros',true);
-addSwitch(settingRow(fgGroup,'Ativar Frame Generation'),'fg','Frame Generation',false);
+const fgGroup = document.createElement('section');
+q('#fg-panel').append(fgGroup);
+addSwitch(settingRow(fgGroup,'Gerar quadros intermediários'),'fg','Gerar quadros intermediários',false);
 const backends = [
   ['nb-fg','Next Boost FG',6], ['nb-dlss','NVIDIA DLSS MFG',6], ['nb-xess','Intel XeSS MFG',6], ['vfg','NVIDIA VFG',8], ['xess','Intel XeSS FG',4], ['dlss','NVIDIA DLSS FG',6],
-  ['xmx','XeFG XMX (experimental)',6], ['fsr3','AMD FSR 3.1',2], ['fsr4','AMD FSR 4 ML',2],
+  ['anr','ANR FG',6], ['fsr3','AMD FSR 3.1',2], ['fsr4','AMD FSR 4 ML',2],
   ['amdfrc','AMD FRC',2], ['rife','RIFE',3]
 ];
-const mode = selectSetting(settingRow(fgGroup,'Modo de aplicação'),'fg.mode',[['internal','Interno (Recomendado para High End PC)'],['capture','Externo (Recomendado para Low End PC)']],'internal');
-const counterRow=settingRow(fgGroup,"Contador de FPS");
-selectSetting(counterRow,"fg.counter",[["both","Real / saída com geração"],["final","Somente FPS final"]],"both");
+const mode = selectSetting(settingRow(fgGroup,'Modo de geração'),'fg.mode',[['internal','Interno'],['capture','Externo · Next Boost']],'internal');
 const backend = selectSetting(settingRow(fgGroup,'Gerador'),'fg.backend',backends,'vfg');
 const multiplier = selectSetting(settingRow(fgGroup,'Multiplicador'),'fg.multiplier',[],'');
-const motion = selectSetting(settingRow(fgGroup,'Fonte de movimento'),'fg.motion',
+const tuning = addSection('#fg-panel','Ajustes do gerador');
+const counterRow=settingRow(tuning,"Contador de FPS");
+selectSetting(counterRow,"fg.counter",[["both","Real / saída com geração"],["final","Somente FPS final"]],"both");
+const hudRow = settingRow(tuning,'Proteção do HUD');
+addSwitch(hudRow,'fg.hud','Proteção do HUD',false);
+const queueRow = settingRow(tuning,'Fila de baixa latência');
+addSwitch(queueRow,'fg.queue','Fila de baixa latência',false);
+const motion = selectSetting(settingRow(tuning,'Fonte de movimento'),'fg.motion',
   [['auto','Automático'],['optical','Fluxo óptico'],['zero','Sem movimento']],'auto');
-const vfgQuality = selectSetting(settingRow(fgGroup,'Qualidade VFG'),'fg.quality',
+const vfgQuality = selectSetting(settingRow(tuning,'Qualidade VFG'),'fg.quality',
   [['low','Baixa'],['medium','Média'],['high','Alta']],'medium');
 const fgNote = document.createElement('p');
 fgNote.className = 'row setting-detail';
 fgGroup.append(fgNote);
 function updateFG() {
   const [, , ceiling] = backends.find(([id]) => id === backend.value);
-  const current = Number(multiplier.value) || 2;
-  multiplier.replaceChildren(...Array.from({length:ceiling-1},(_,index)=>new Option((index+2)+'×',index+2)));
+  const current = Number(multiplier.value) || 1;
+  multiplier.replaceChildren(new Option('Desligado',1),...Array.from({length:ceiling-1},(_,index)=>new Option((index+2)+'×',index+2)));
   multiplier.value = Math.min(current,ceiling);
   vfgQuality.parentElement.hidden = backend.value !== 'vfg';
   motion.parentElement.hidden = ['nb-dlss','nb-xess','nb-fg','vfg','amdfrc','rife'].includes(backend.value);
@@ -693,7 +699,9 @@ function updateFG() {
   fgNote.hidden = !fgNote.textContent;
 }
 function updateMode() {
+  tuning.previousElementSibling.textContent = mode.value === 'capture' ? 'Opções de captura' : 'Ajustes do gerador';
   counterRow.hidden = mode.value !== "capture";
+  hudRow.hidden = queueRow.hidden = counterRow.hidden;
   const choices = mode.value === 'capture' ? backends.slice(0,3) : backends.slice(3);
   const previous = backend.value;
   backend.replaceChildren(...choices.map(([id,label]) => new Option(label,id)));
@@ -702,6 +710,12 @@ function updateMode() {
 }
 backend.onchange = updateFG;
 mode.onchange = updateMode;
+multiplier.onchange = () => {
+  if (effects.fg !== (Number(multiplier.value) > 1)) toggleEffect('fg');
+};
+document.addEventListener('click', event => {
+  if (event.target.closest('[data-effect="fg"]')) multiplier.value = effects.fg ? '2' : '1';
+});
 updateMode();
 
 </script></html>
