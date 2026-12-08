@@ -21,7 +21,9 @@ main button,select,dialog button{background:linear-gradient(#333438,#28292c);bor
 button{transition:transform 130ms var(--ease),background-color 130ms ease-out}
 button:active{transform:scale(.975)}
 main button.primary,dialog button[value=add]{color:#17181a;background:linear-gradient(#fafafb,#d9dadd);border-color:#ffffff9c;box-shadow:0 2px 6px #0005}
-aside button[aria-current=page]{background:#ffffff18;box-shadow:var(--rim),0 2px 5px #0002}
+aside button[data-page] svg{width:27px;height:27px;padding:5px;box-sizing:border-box;border-radius:7px}
+aside button[aria-current=page]{color:#ede5ff;font-weight:700;background:transparent;box-shadow:none}
+aside button[aria-current=page] svg{background:#bfa5ff;color:#191520}
 @media(hover:hover){main button:hover,dialog button:hover,select:hover{filter:brightness(1.12)}aside button:hover{background:#ffffff0c}}
 .switch,.switch[aria-checked=true]{width:44px;height:26px;padding:3px;justify-content:flex-start;border-radius:30px}
 .switch:before{height:18px;width:18px;box-shadow:0 1px 3px #0006;transition:transform 180ms var(--ease)}

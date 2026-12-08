@@ -11,8 +11,6 @@ fn panel_surface() -> Div {
 }
 
 const NR_PRIMARY: &[&str] = &["nrLayers[0].sizePolicy", "nrLayers[0].model.intensity"];
-const NESTED_NAV_HEIGHT: f32 = 36.;
-const NESTED_NAV_GAP: f32 = 4.;
 
 fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
     (min + ((max - min) * ratio.clamp(0., 1.) / step).round() * step).clamp(min, max)
@@ -2190,23 +2188,31 @@ impl Portal {
     }
 
     fn nav_item(
+        &self,
         id: usize,
         label: &'static str,
-        active: bool,
-        nested: bool,
-        glyph: Option<&'static str>,
-        action: Action,
+        destination: Page,
+        current: Page,
+        glyph: &'static str,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let active_bg = 0x2c2736;
-        Self::action_target(id, action, cx)
-            .relative()
-            .focus(|d| d.shadow(chrome::focus_ring()))
+        let active = destination == current;
+        let nested = matches!(destination, Page::Quality | Page::Dlss | Page::FrameGen);
+        Self::action_target(id, Action::Page(destination), cx)
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .focus(|d| {
+                if self.chrome.pointer_input() {
+                    d
+                } else {
+                    d.border_color(rgb(FOCUS))
+                }
+            })
             .flex()
             .items_center()
             .gap_2()
-            .px(px(12.))
-            .min_h(px(if nested { NESTED_NAV_HEIGHT } else { 40. }))
+            .px_2()
+            .min_h(px(if nested { 36. } else { 40. }))
             .rounded_lg()
             .text_size(px(if nested { 14.5 } else { 15. }))
             .font_weight(if active {
@@ -2217,11 +2223,18 @@ impl Portal {
                 FontWeight(560.)
             })
             .text_color(rgb(if active { TEXT } else { 0xd0d1d7 }))
-            .when(active, |d| d.bg(rgb(active_bg)))
-            .hover(move |d| d.bg(rgb(if active { active_bg } else { 0x1b1d22 })))
-            .when_some(glyph, |d, glyph| {
-                d.child(icon(glyph, if active { ACCENT } else { MUTED }))
-            })
+            .hover(|d| d.bg(rgb(0x1b1d22)))
+            .child(
+                div()
+                    .size(px(27.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .when(active, |d| d.bg(rgb(ACCENT)))
+                    .child(icon(glyph, if active { ACCENT_INK } else { MUTED })),
+            )
             .child(div().flex_1().child(label))
     }
 
@@ -2238,17 +2251,12 @@ impl Portal {
         }
     }
 
-    pub(super) fn navigation(&mut self, page: Page, compact: bool, cx: &Context<Self>) -> Div {
-        let marker = self.chrome.nav_marker(
-            0,
-            [Page::Quality, Page::Dlss, Page::FrameGen]
-                .iter()
-                .position(|&item| item == page)
-                .map(|index| {
-                    (NESTED_NAV_HEIGHT - 5.) / 2.
-                        + index as f32 * (NESTED_NAV_HEIGHT + NESTED_NAV_GAP)
-                }),
-        );
+    pub(super) fn navigation(&self, page: Page, compact: bool, cx: &Context<Self>) -> Div {
+        let current = match page {
+            Page::About => Page::Network,
+            Page::Stream | Page::Login | Page::Pair => Page::Session,
+            other => other,
+        };
         let effect_count = [
             "sr",
             "videoDenoiseEnabled",
@@ -2261,27 +2269,7 @@ impl Portal {
         .iter()
         .filter(|key| self.setting_value(key) != 0.)
         .count();
-        let mut nested = div()
-            .relative()
-            .ml(px(16.))
-            .pl(px(12.))
-            .my(px(5.))
-            .border_l_1()
-            .border_color(rgb(0x36373c))
-            .flex()
-            .flex_col()
-            .gap(px(NESTED_NAV_GAP))
-            .when_some(marker, |d, y| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(-3.))
-                        .top(y)
-                        .size(px(5.))
-                        .rounded_full()
-                        .bg(rgb(TEXT)),
-                )
-            });
+        let mut nested = div().ml_3().my(px(5.)).flex().flex_col().gap_1();
         for (i, (label, dest, glyph, badge)) in [
             (
                 "Filtros e Upscale",
@@ -2307,54 +2295,32 @@ impl Portal {
         .enumerate()
         {
             nested = nested.child(
-                Self::nav_item(
-                    40_010 + i,
-                    label,
-                    page == dest,
-                    true,
-                    Some(glyph),
-                    Action::Page(dest),
-                    cx,
-                )
-                .when_some(badge, |d, badge| {
-                    d.child(
-                        div()
-                            .px(px(7.))
-                            .rounded_full()
-                            .bg(rgb(0x25272e))
-                            .text_color(rgb(0xf5f5f7))
-                            .text_size(px(11.))
-                            .child(badge),
-                    )
-                }),
+                self.nav_item(40_010 + i, label, dest, current, glyph, cx)
+                    .when_some(badge, |d, badge| {
+                        d.child(
+                            div()
+                                .px(px(7.))
+                                .rounded_full()
+                                .bg(rgb(0x25272e))
+                                .text_color(rgb(0xf5f5f7))
+                                .text_size(px(11.))
+                                .child(badge),
+                        )
+                    }),
             );
         }
-        let marker = self.chrome.nav_marker(
-            1,
-            match page {
-                Page::Session => Some(10.),
-                Page::Quality | Page::Dlss | Page::FrameGen => Some(
-                    90. + (page as usize - Page::Quality as usize) as f32
-                        * (NESTED_NAV_HEIGHT + NESTED_NAV_GAP),
-                ),
-                Page::Network | Page::About => Some(215.),
-                _ => None,
-            },
-        );
         let nav = div()
-            .relative()
             .flex()
             .flex_col()
             .gap_1()
             .mx_3()
             .mt(px(20.))
-            .child(Self::nav_item(
+            .child(self.nav_item(
                 40_000,
                 "Visão geral",
-                page == Page::Session,
-                false,
-                Some("House.svg"),
-                Action::Page(Page::Session),
+                Page::Session,
+                current,
+                "House.svg",
                 cx,
             ))
             .child(
@@ -2369,27 +2335,14 @@ impl Portal {
                     .child("Qualidade de imagem"),
             )
             .child(nested)
-            .child(Self::nav_item(
+            .child(self.nav_item(
                 40_002,
                 "Configurações",
-                matches!(page, Page::Network | Page::About),
-                false,
-                Some("Settings2.svg"),
-                Action::Page(Page::Network),
+                Page::Network,
+                current,
+                "Settings2.svg",
                 cx,
-            ))
-            .when_some(marker, |d, top| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(top)
-                        .w(px(2.))
-                        .h(px(20.))
-                        .rounded_full()
-                        .bg(rgb(TEXT)),
-                )
-            });
+            ));
         let mut rail = div()
             .w(px(if compact {
                 COMPACT_SIDEBAR
