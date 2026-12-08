@@ -54,6 +54,14 @@ def extract(url, sha256, destination):
     archive.unlink()
 
 
+def stage_chiaki(clean, stage, commit):
+    # Let Git recreate Switch resource links and keep a separate index for the patched tree.
+    run("git", "worktree", "add", "--detach", stage, commit, cwd=clean)
+    for tree in (clean, stage):
+        run("git", "-c", "core.autocrlf=false", "submodule", "update", "--init", "--recursive",
+            "--depth=1", "--jobs=4", cwd=tree)
+
+
 def build(work):
     # Keep sources outside the project checkout: git apply operates on the engine root.
     work.mkdir(parents=True, exist_ok=True)
@@ -62,6 +70,13 @@ def build(work):
     source = work / "sources"
     run("pwsh", "-NoProfile", "-File", ROOT / "native/prepare-engine.ps1", "-Destination", source)
     engine = source / "Veyra-2.2.2-source"
+    lock = json.loads((engine / "scripts/remoteplay/dependency-lock.json").read_text())
+    clean, stage = work / "chiaki-clean", work / "chiaki"
+    checkout(clean, "streetpea/chiaki-ng", lock["chiaki_commit"])
+    stage_chiaki(clean, stage, lock["chiaki_commit"])
+    for patch in sorted((engine / "scripts/remoteplay/patches").glob("*.patch")):
+        run("git", "apply", patch, cwd=stage)
+
     checkout(work / "v", "microsoft/vcpkg", VCPKG)
     vcpkg = work / "v"
     os.environ["VCPKG_ROOT"] = str(vcpkg)
@@ -98,14 +113,6 @@ def build(work):
     if not (libs / "dovi.lib").exists() and (libs / "dovi.dll.lib").exists():
         shutil.copy2(libs / "dovi.dll.lib", libs / "dovi.lib")
 
-    lock = json.loads((engine / "scripts/remoteplay/dependency-lock.json").read_text())
-    clean, stage = work / "chiaki-clean", work / "chiaki"
-    checkout(clean, "streetpea/chiaki-ng", lock["chiaki_commit"])
-    run("git", "-c", "core.autocrlf=false", "submodule", "update", "--init", "--recursive",
-        "--depth=1", "--jobs=4", cwd=clean)
-    shutil.copytree(clean, stage)
-    for patch in sorted((engine / "scripts/remoteplay/patches").glob("*.patch")):
-        run("git", "apply", patch, cwd=stage)
     build_dir = work / "native"
     run("cmake", "-S", ROOT / "native", "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", f"-DPython3_EXECUTABLE={sys.executable}",
