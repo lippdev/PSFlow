@@ -5,6 +5,7 @@
 !/native/prepare-engine.ps1
 !/native/remote-vfg.patch
 !/native/remote-sr.patch
+!/native/remoteplay-portability.patch
 !/native/remote_sr_replay_test.cpp
 !/native/remote_connection.h
 !/native/remote_connection_test.cpp
