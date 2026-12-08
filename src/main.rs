@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod cadence;
 mod chrome;
+mod connection_wave;
 mod discovery;
 mod next_boost_fg;
 mod pairing;
@@ -136,6 +137,7 @@ enum Confirmation {
 }
 
 struct Portal {
+    connection_wave: Entity<connection_wave::ConnectionWave>,
     next_boost_fg: next_boost_fg::NextBoostFg,
     media: Rc<Media>,
     local_preview: bool,
@@ -300,6 +302,7 @@ impl Portal {
                     .update(cx, |p, cx| {
                         if !p.media.0.is_null() {
                             let playing = p.presentation == Presentation::Player
+                                && !p.connection_wave.read(cx).phase.confirming()
                                 && p.presentation.shows_video(p.status);
                             if playing {
                                 let x = unsafe { portal_pointer_x(p.media.0) };
@@ -403,8 +406,26 @@ impl Portal {
                             let native_fg_active = state & (1 << 22) != 0;
                             let effects = state >> 8;
                             let state = state & 0xff;
+                            let phase = p.connection_wave.read(cx).phase;
+                            if state != p.status || phase.confirming() {
+                                let next =
+                                    if !p.local_preview && p.presentation == Presentation::Player {
+                                        phase.observe(
+                                            state,
+                                            std::time::Instant::now(),
+                                            chrome::animations_enabled(),
+                                        )
+                                    } else {
+                                        connection_wave::Phase::Ready
+                                    };
+                                connection_wave::ConnectionWave::set(&p.connection_wave, next, cx);
+                                if phase.confirming() != next.confirming() {
+                                    cx.notify();
+                                }
+                            }
                             let backend = p.values[backend_index] as u32;
-                            let wanted = if p.presentation.opens_capture(state)
+                            let wanted = if playing
+                                && p.presentation.opens_capture(state)
                                 && p.status == 2
                                 && effects & 15 <= 1
                                 && !native_fg_active
@@ -499,6 +520,7 @@ impl Portal {
         })
         .detach();
         let mut portal = Self {
+            connection_wave: cx.new(|_| connection_wave::ConnectionWave::new()),
             next_boost_fg: Default::default(),
             media: Rc::new(media),
             local_preview: preview.is_some(),
@@ -876,6 +898,13 @@ impl Portal {
                     self.quality_query.clear();
                 }
                 if page == Page::Stream {
+                    if self.status == 1 && !self.local_preview {
+                        connection_wave::ConnectionWave::set(
+                            &self.connection_wave,
+                            connection_wave::Phase::Loading,
+                            cx,
+                        );
+                    }
                     if self.presentation == Presentation::Pip {
                         session_event("presentation=player");
                     }
@@ -883,6 +912,11 @@ impl Portal {
                     self.pip_rect = None;
                 } else if self.presentation == Presentation::Player && self.page == Page::Stream {
                     self.presentation = Presentation::Hidden;
+                    connection_wave::ConnectionWave::set(
+                        &self.connection_wave,
+                        connection_wave::Phase::Ready,
+                        cx,
+                    );
                 }
                 if page == Page::Session && self.page.is_dialog() {
                     self.inputs[2].clear();
@@ -1013,13 +1047,27 @@ impl Portal {
                     self.page = Page::Stream;
                     self.presentation = Presentation::Player;
                     self.status = 1;
+                    self.local_preview = false;
+                    connection_wave::ConnectionWave::set(
+                        &self.connection_wave,
+                        connection_wave::Phase::Loading,
+                        cx,
+                    );
                 }
             }
             Action::Stop => {
+                if self.page == Page::Stream && self.status == 1 {
+                    self.page = Page::Session;
+                }
                 if w.is_fullscreen() {
                     w.toggle_fullscreen();
                 }
                 unsafe { portal_stop(self.media.0) }
+                connection_wave::ConnectionWave::set(
+                    &self.connection_wave,
+                    connection_wave::Phase::Ready,
+                    cx,
+                );
                 self.presentation = Presentation::Hidden;
                 self.pip_rect = None;
             }
@@ -1373,6 +1421,9 @@ impl Portal {
     }
 
     fn input(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connection_wave.read(cx).phase.confirming() {
+            return;
+        }
         self.chrome.input(false);
         let k = &e.keystroke;
         if self.menu_input(e, window, cx) {
@@ -2043,7 +2094,8 @@ impl Render for Portal {
         } else {
             self.page
         };
-        let player = page == Page::Stream && matches!(self.status, 2..=3);
+        let confirming = self.connection_wave.read(cx).phase.confirming();
+        let player = page == Page::Stream && !confirming && matches!(self.status, 2..=3);
         self.chrome.begin(!player && chrome::animations_enabled());
         let session = self.session_chrome.observe(self.status);
         let session_changed = self.session_chrome != session;
@@ -2080,7 +2132,7 @@ impl Render for Portal {
             && self.next_boost_fg.pid().is_none())
         .then(|| PipRect::for_player(width as i32, height as i32))
         .flatten();
-        let waiting = page == Page::Stream && self.status == 1;
+        let waiting = page == Page::Stream && (self.status == 1 || confirming);
         let compact = width <= 1140.;
         let sidebar_width = if compact {
             COMPACT_SIDEBAR
@@ -2112,7 +2164,7 @@ impl Render for Portal {
             .px(px(gutter))
             .pt(px(if compact || height <= 740. { 24. } else { 40. }))
             .pb(px(if compact || height <= 740. { 32. } else { 48. }));
-        let (title, intro) = match page {
+        let (title, intro) = match if waiting { Page::Session } else { page } {
             Page::Session => (
                 "Remote Play.",
                 "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
@@ -2175,10 +2227,7 @@ impl Render for Portal {
             }
             Page::Stream => {
                 if waiting {
-                    col = col
-                        .items_center()
-                        .justify_center()
-                        .child(self.connection_wait(session, cx));
+                    col = col.child(self.connection_wait(session, confirming, cx));
                 } else if !live {
                     if !self.local_preview && session == chrome::Session::Failed {
                         col = col.child(self.page_header(
@@ -2237,8 +2286,12 @@ impl Render for Portal {
                 div()
                     .size_full()
                     .flex()
-                    .when(!player && !waiting, |row| {
-                        row.child(self.navigation(page, compact, cx))
+                    .when(!player, |row| {
+                        row.child(self.navigation(
+                            if waiting { Page::Session } else { page },
+                            compact,
+                            cx,
+                        ))
                     })
                     .child(col.opacity(self.chrome.content_opacity())),
             )

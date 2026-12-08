@@ -209,7 +209,11 @@ impl Portal {
             .mb_4()
             .flex_shrink_0()
             .child(heading_row)
-            .child(dot_band(ACCENT, self.chrome.content_progress()))
+            .child(if overview && !self.modal_open() {
+                self.connection_wave.clone().into_any_element()
+            } else {
+                dot_band(ACCENT, self.chrome.content_progress()).into_any_element()
+            })
     }
 
     pub(super) fn effect_health(&self, fg: bool) -> Div {
@@ -557,19 +561,26 @@ impl Portal {
             .child(value.into())
     }
 
-    pub(super) fn connection_wait(&self, session: chrome::Session, cx: &Context<Self>) -> Div {
-        div()
+    pub(super) fn connection_wait(
+        &self,
+        session: chrome::Session,
+        confirming: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        panel_surface()
+            .p_5()
             .flex()
             .flex_col()
-            .items_center()
+            .items_start()
             .gap_3()
-            .child(icon("Gamepad2.svg", TEXT).size(px(32.)))
             .child(
                 div()
                     .font_family(DISPLAY_FONT)
                     .text_size(px(30.))
                     .font_weight(FontWeight::BOLD)
-                    .child(if session == chrome::Session::Reopening {
+                    .child(if confirming {
+                        "PS5 conectado"
+                    } else if session == chrome::Session::Reopening {
                         "Reconectando ao PS5…"
                     } else {
                         "Conectando ao PS5…"
@@ -580,7 +591,9 @@ impl Portal {
                     .text_color(rgb(MUTED))
                     .child("A imagem aparece assim que o console iniciar a transmissão."),
             )
-            .child(Self::button(9100, "Cancelar", Action::Stop, cx))
+            .when(!confirming, |d| {
+                d.child(Self::button(9100, "Cancelar", Action::Stop, cx))
+            })
     }
 
     fn pause_button(&self, cx: &Context<Self>) -> Stateful<Div> {
