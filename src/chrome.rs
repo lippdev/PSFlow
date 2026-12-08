@@ -466,12 +466,13 @@ impl Motion {
         value.value(self.now, duration)
     }
 
-    pub(super) fn content_opacity(&self) -> f32 {
-        0.88 + 0.12 * self.content_progress()
-    }
-
-    pub(super) fn content_progress(&self) -> f32 {
-        self.sample(self.content, CONTENT)
+    pub(super) fn content_entrance(&self, stream: bool) -> (Pixels, f32) {
+        let remaining = 1. - self.sample(self.content, CONTENT);
+        if stream {
+            (px(0.), 1. - 0.12 * remaining)
+        } else {
+            (px(14. * remaining), 1. - 0.46 * remaining)
+        }
     }
 
     pub(super) fn nav_marker(&mut self, rail: usize, target: Option<f32>) -> Option<Pixels> {
@@ -530,7 +531,7 @@ mod tests {
         let mut motion = Motion::default();
         motion.begin(true);
         motion.enter_content(false);
-        assert_eq!(motion.content_opacity(), 1.);
+        assert_eq!(motion.content_entrance(false), (px(0.), 1.));
         assert_eq!(motion.toggle_offset(7, false), px(0.));
         motion.input(true);
         assert_eq!(motion.toggle_offset(7, true), px(0.));
@@ -538,6 +539,28 @@ mod tests {
         motion.begin(false);
         assert_eq!(motion.toggle_offset(7, true), px(18.));
         assert!(!motion.pending());
+    }
+
+    #[test]
+    fn page_entrance_settles_and_quick_navigation_continues_from_the_current_position() {
+        let mut motion = Motion::default();
+        motion.begin(true);
+        motion.input(true);
+        motion.enter_content(false);
+        let (start, alpha) = motion.content_entrance(false);
+        assert_eq!(start, px(14.));
+        assert!(alpha < 0.6);
+        motion.now += CONTENT / 4;
+        let midway = motion.content_entrance(false);
+        assert!(midway.0 < start && midway.0 > px(0.) && midway.1 > alpha);
+        motion.enter_content(false);
+        assert_eq!(motion.content_entrance(false), midway);
+        assert_eq!(motion.content_entrance(true).0, px(0.));
+        motion.now += CONTENT;
+        assert_eq!(motion.content_entrance(false), (px(0.), 1.));
+        motion.enter_content(false);
+        motion.begin(false);
+        assert_eq!(motion.content_entrance(false), (px(0.), 1.));
     }
 
     #[test]

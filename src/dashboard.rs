@@ -2,35 +2,6 @@ use super::*;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-// A short sweep shares the page transition clock. The field is static at rest.
-fn dot_band(tint: u32, progress: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let pitch = 5.;
-            let columns = (f32::from(bounds.size.width) / pitch) as usize;
-            for col in 0..columns {
-                let x = col as f32 / columns as f32;
-                let ridge = 1.5 + 1.3 * (col as f32 * 0.085).sin();
-                let sweep = (1. - (x - (1.3 * progress - 0.15)).abs() * 9.).max(0.);
-                for row in 0..4 {
-                    let wave = (1. - (row as f32 - ridge).abs() * 0.38).max(0.);
-                    let alpha = 0.09 + 0.60 * wave * (1. - x).powi(2) + 0.30 * sweep;
-                    let origin =
-                        bounds.origin + point(px(col as f32 * pitch), px(row as f32 * pitch));
-                    window.paint_quad(fill(
-                        Bounds::new(origin, size(px(2.), px(2.))),
-                        rgba((tint << 8) | (255. * alpha) as u32),
-                    ));
-                }
-            }
-        },
-    )
-    .w_full()
-    .h(px(17.))
-    .flex_shrink_0()
-}
-
 fn panel_surface() -> Div {
     div()
         .bg(rgb(PANEL))
@@ -251,10 +222,10 @@ impl Portal {
             .mb_4()
             .flex_shrink_0()
             .child(heading_row)
-            .child(if overview && !self.modal_open() {
-                self.connection_wave.clone().into_any_element()
+            .child(if self.modal_open() {
+                self.connection_wave.read(cx).band(false).into_any_element()
             } else {
-                dot_band(ACCENT, self.chrome.content_progress()).into_any_element()
+                self.connection_wave.clone().into_any_element()
             })
     }
 
@@ -910,7 +881,7 @@ impl Portal {
                     .px_3()
                     .py_2()
                     .overflow_y_scroll()
-                    .child(dot_band(ACCENT, 1.))
+                    .child(self.connection_wave.read(cx).band(false))
                     .track_scroll(&self.quick_scroll)
                     .on_scroll_wheel(cx.listener(|p, _, w, cx| {
                         if p.menu_in(w) {
