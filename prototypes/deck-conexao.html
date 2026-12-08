@@ -124,7 +124,7 @@ dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
 }
 .stage-sheet.complete {
   margin-bottom:-9px; padding:5px 14px 13px; background:var(--surface);
-  color:var(--muted); transform:scaleX(var(--depth,.97));
+  color:var(--muted); transform:scaleX(var(--depth,.97)); overflow:hidden;
 }
 .stage-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
 .stage-head strong { font-size:16px; }
@@ -132,8 +132,10 @@ dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
 .stage-note { margin-top:7px; }
 .stage-light {
   position:relative; overflow:hidden; height:33px; margin-top:8px; border-radius:3px;
-  background:radial-gradient(ellipse at 33% 130%,transparent 23%,var(--tint) 63%,transparent 84%) 0 0/90px 38px,var(--tint);
-  background-blend-mode:multiply;
+  background:
+    radial-gradient(ellipse at 30% 110%,#11151bc9 14%,transparent 62%) 0 0/71px 15px,
+    radial-gradient(ellipse at 85% 10%,#101318b3 18%,transparent 60%) 0 0/103px 21px,
+    var(--tint);
   mask-image:radial-gradient(circle at center,#000 1.2px,transparent 1.7px);
   mask-size:4px 4px;
 }
@@ -149,9 +151,29 @@ dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
 @keyframes led-sweep { from{transform:translateX(0)} to{transform:translateX(101%)} }
 @keyframes sheet-in { from{opacity:.45;transform:perspective(600px) rotateX(-8deg) translateY(8px)} to{opacity:1;transform:none} }
 @keyframes detail-in { from{opacity:0} to{opacity:1} }
+/* Both sweeps travel once. The slower progress edge has its own clock. */
+@keyframes light-pass {
+  from { transform:translateX(-82%); }
+  to { transform:translateX(82%); }
+}
 @media(prefers-reduced-motion:no-preference) {
-  .stage-sheet.current { animation:sheet-in 240ms cubic-bezier(.23,1,.32,1); }
-  .stage-sheet.current .stage-note,.stage-sheet.current .stage-light { animation:detail-in 160ms 60ms both; }
+  .stage-sheet.current { animation:sheet-in 260ms cubic-bezier(.23,1,.32,1); }
+  .stage-sheet.current .stage-note,.stage-sheet.current .stage-light { animation:detail-in 150ms 145ms both; }
+  .stage-sheet.complete::before,.stage-sheet.current:not(.failed) .stage-light::before {
+    content:""; position:absolute; inset:0; pointer-events:none;
+    animation:light-pass 360ms 95ms cubic-bezier(.28,.05,.55,1) backwards;
+    transform:translateX(82%);
+  }
+  .stage-sheet.complete::before {
+    background:linear-gradient(100deg,transparent 20%,var(--tint) 51%,transparent 79%);
+    opacity:.44;
+  }
+  .stage-sheet.complete .stage-head { position:relative; }
+  .stage-sheet.current:not(.failed) .stage-light::before {
+    z-index:1;
+    background:linear-gradient(90deg,transparent 42%,var(--tint) 49.6%,#f2fbff 50%,var(--tint) 50.6%,transparent 53%);
+    animation-duration:610ms; animation-delay:160ms; animation-timing-function:linear;
+  }
 }
 @media(prefers-reduced-motion:reduce) {
   .stage-sheet { transition:none; }
