@@ -33,6 +33,8 @@ try {
 } finally {
     $zip.Dispose()
 }
-git -C $engine apply --whitespace=error (Join-Path $PSScriptRoot 'remote-vfg.patch')
-if ($LASTEXITCODE) { throw 'O patch do motor não foi aplicado.' }
+foreach ($patch in 'remote-vfg.patch', 'remote-sr.patch') {
+    git -C $engine apply --whitespace=error (Join-Path $PSScriptRoot $patch)
+    if ($LASTEXITCODE) { throw "Falha ao aplicar $patch ao motor." }
+}
 $engine

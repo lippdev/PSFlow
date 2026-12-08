@@ -19,6 +19,21 @@ pub struct Options {
     pub final_only: bool,
     pub hud: bool,
     pub low_delay: bool,
+    share_gpu: bool,
+}
+
+impl Options {
+    pub fn from_settings(backend: u32, values: [f32; 7]) -> Self {
+        let [counter, hud, delay, sr, algorithm, target, motion] = values;
+        // At 8K let DLSS feed Next Boost without real-time preemption from the interpolator.
+        let automatic_dlss_8k = sr != 0. && algorithm == 0. && target == 2. && motion == 2.;
+        Self {
+            final_only: counter != 0.,
+            hud: hud != 0.,
+            low_delay: delay != 0.,
+            share_gpu: backend == 9 && automatic_dlss_8k && delay == 0.,
+        }
+    }
 }
 
 fn reviewed_engine(path: &Path) -> bool {
@@ -33,6 +48,9 @@ fn capture_options(reviewed: bool, hud_installed: bool, options: Options) -> Str
             "link=0\nhud_ai={}\n",
             u8::from(hud_installed && options.hud)
         ));
+        if options.share_gpu {
+            result.push_str("gpu_class=0\n");
+        }
     }
     result
 }
@@ -47,7 +65,7 @@ fn write_capture_config(
 ) -> std::io::Result<()> {
     let common = concat!(
         "mfg=1\nratio=0\nadaptive=0\nstill=1\n",
-        "msm_ai=0\nmsm_search=1\ngpu=-1\nsync=1\n",
+        "msm_ai=0\nmsm_search=1\ngpu=-1\nsync=2\n",
         "upscaler=0\ncapture_api=1\nwindow_mode=2\nsource=0\ndelay=0\n"
     );
     let owner = std::process::id();
@@ -157,9 +175,15 @@ impl NextBoostFg {
         self.requested != wanted
             || (wanted > 0 && (backend != self.backend || options != self.options))
     }
-    pub fn blocks_pip(&self, wanted: u32, backend: u32, options: Options, available: bool) -> bool {
+    pub fn blocks_pip(
+        &self,
+        wanted: u32,
+        backend: u32,
+        options: Options,
+        available: impl FnOnce() -> bool,
+    ) -> bool {
         self.child.is_some()
-            || (wanted > 0 && available && self.request_changed(wanted, backend, options))
+            || (wanted > 0 && self.request_changed(wanted, backend, options) && available())
     }
 
     pub fn hud_status(&self, requested: bool, backend: u32, multiplier: f32) -> &'static str {
@@ -516,6 +540,26 @@ mod tests {
     }
 
     #[test]
+    fn balanced_capture_shares_gpu_only_with_automatic_8k_dlss() {
+        let settings = [0., 0., 0., 1., 0., 2., 2.];
+        let requests_normal = |backend, values, reviewed| {
+            capture_options(reviewed, true, Options::from_settings(backend, values))
+                .lines()
+                .any(|line| line == "gpu_class=0")
+        };
+        assert!(requests_normal(9, settings, true));
+        assert!(!requests_normal(9, settings, false));
+        for generator in [4, 10, 11] {
+            assert!(!requests_normal(generator, settings, true));
+        }
+        for (index, value) in [(2, 1.), (3, 0.), (4, 5.), (5, 1.), (6, 1.)] {
+            let mut changed = settings;
+            changed[index] = value;
+            assert!(!requests_normal(9, changed, true));
+        }
+    }
+
+    #[test]
     fn missing_capture_target_never_starts_a_picker() {
         let mut motion = NextBoostFg::default();
         let options = Options::default();
@@ -537,13 +581,13 @@ mod tests {
     fn only_a_pending_request_with_a_runtime_blocks_pip_before_spawn() {
         let mut motion = NextBoostFg::default();
         let options = Options::default();
-        assert!(motion.blocks_pip(2, 9, options, true));
-        assert!(!motion.blocks_pip(2, 9, options, false));
-        assert!(!motion.blocks_pip(0, 9, options, true));
+        assert!(motion.blocks_pip(2, 9, options, || true));
+        assert!(!motion.blocks_pip(2, 9, options, || false));
+        assert!(!motion.blocks_pip(0, 9, options, || panic!("capture is off")));
         motion.requested = 2;
         motion.backend = 9;
-        assert!(!motion.blocks_pip(2, 9, options, true));
-        assert!(motion.blocks_pip(3, 9, options, true));
+        assert!(!motion.blocks_pip(2, 9, options, || panic!("unchanged request")));
+        assert!(motion.blocks_pip(3, 9, options, || true));
         assert!(motion.blocks_pip(
             2,
             9,
@@ -551,7 +595,7 @@ mod tests {
                 hud: true,
                 ..options
             },
-            true
+            || true
         ));
     }
 
@@ -622,6 +666,7 @@ mod tests {
                 "capture_api=1",
                 "source=0",
                 "window_mode=2",
+                "sync=2",
                 "link=0",
             ] {
                 assert_eq!(
@@ -719,6 +764,7 @@ mod tests {
             for line in [
                 "generator=0",
                 "capture_api=1",
+                "sync=2",
                 "hwnd=4660",
                 "queue=1",
                 "link=0",

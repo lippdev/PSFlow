@@ -12,14 +12,16 @@
 using namespace veyra;
 #define API extern "C" __declspec(dllexport)
 #include "cadence.h"
+#include "native/remote_connection.h"
 struct Player {
     HWND parent, video, panel=nullptr;
-    ULONGLONG lastSample=0;
+    ULONGLONG lastSample=0, lastOverlayCheck=0;
     uint64_t loginPinRequest=0;
-    bool panelWanted=false, panelToast=false;
+    bool panelWanted=false, panelToast=false, panelWarning=false;
     int panelTop=0, panelBottom=0;
     engine::EngineController engine;
     engine::EnhancementSettings quality;
+    psflow::RemoteConnection connection;
     remoteplay::ControllerInput pad;
     bool padStarted=false, externalFg=false, detached=false;
     explicit Player(HWND window):parent(window),video(CreateWindowExW(0,L"STATIC",nullptr,
@@ -112,7 +114,9 @@ API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,i
     p->panelTop=top;
     p->panelBottom=bottom;
     if(!p->panel)return;
-    const bool toast=height==48;
+    // Zero is the interactive drawer. The feedback row is 48 DIPs and the network row is 38.
+    const bool toast=height>0;
+    const bool warning=toast&&height!=48;
     if(toast!=p->panelToast){
         auto style=GetWindowLongPtrW(p->panel,GWL_EXSTYLE);
         SetWindowLongPtrW(p->panel,GWL_EXSTYLE,toast?style|WS_EX_TRANSPARENT:style&~WS_EX_TRANSPARENT);
@@ -135,12 +139,35 @@ API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,i
     const int stageTop=scale(top);
     const int stageHeight=client.bottom-stageTop-scale(bottom);
     const int h=std::max(1,toast?std::min(scale(height),stageHeight):stageHeight);
-    const int x=origin.x, y=origin.y+stageTop;
+    int x=origin.x, y=origin.y+stageTop;
+    if(warning){
+        RECT video{};
+        if(GetWindowRect(p->video,&video)){
+            const int inset=scale(8);
+            x=video.left+inset;y=video.top+inset;
+            w=std::min(w,std::max<int>(1,video.right-x-inset));
+        }
+    }
     GetWindowRect(p->panel,&old);
     bool resized=old.right-old.left!=w||old.bottom-old.top!=h;
     bool raise=!visible;
     // A rebuilt FG output may have appeared above the panel.
     if(!raise&&!toast){POINT point{x+w/2,y+scale(12)};HWND hit=WindowFromPoint(point);raise=hit&&GetAncestor(hit,GA_ROOT)!=p->panel;}
+    if(!raise&&warning&&p->detached&&GetTickCount64()-p->lastOverlayCheck>=250){
+        // Hit testing skips the generator's click-through window. Check its place in the Z order.
+        p->lastOverlayCheck=GetTickCount64();
+        RECT video{};GetWindowRect(p->video,&video);
+        for(auto above=GetWindow(p->panel,GW_HWNDPREV);above;above=GetWindow(above,GW_HWNDPREV)){
+            RECT bounds{};
+            if(IsWindowVisible(above)&&(GetWindowLongPtrW(above,GWL_EXSTYLE)&WS_EX_TRANSPARENT)&&
+               GetWindowRect(above,&bounds)&&EqualRect(&video,&bounds)){raise=true;break;}
+        }
+    }
+    if(resized||warning!=p->panelWarning){
+        HRGN region=warning?CreateRoundRectRgn(0,0,w+1,h+1,scale(12),scale(12)):nullptr;
+        if(!SetWindowRgn(p->panel,region,FALSE)&&region)DeleteObject(region);
+        p->panelWarning=warning;
+    }
     if((raise||resized||old.left!=x||old.top!=y) &&
        !SetWindowPos(p->panel,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|(raise?0:SWP_NOZORDER)))return;
     if(!visible)ShowWindow(p->panel,SW_SHOWNA);
@@ -217,6 +244,12 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
     if(bool(IsWindowVisible(p->video))!=show)ShowWindow(p->video,show?SW_SHOWNA:SW_HIDE);
     if(p->padStarted){auto front=GetForegroundWindow();bool focused=front==p->parent||front==p->video||front==p->panel;p->engine.remotePlayController(p->pad.poll(focused));p->pad.feedback(p->engine.remotePlayFeedback(),focused);}
     auto state=p->engine.snapshot();
+    const bool wasUnstable=p->connection.unstable;
+    const bool receptionUpdated=p->connection.observe(state.remotePlay && state.transport==engine::TransportState::Playing,
+        state.remoteStream,remoteplay::monotonic100ns());
+    if(wasUnstable!=p->connection.unstable)
+        log::info("remoteplay-link",std::format("unstable={} lostFrames={} referenceRecoveries={}",
+            p->connection.unstable,state.remoteStream.framesLost,state.remoteStream.referenceRecoveryEvents));
     if(state.remoteStream.state==remoteplay::SessionState::LoginPinRequired){
         if(!p->loginPinRequest&&!state.remoteStream.loginPin.pending)
             p->loginPinRequest=state.remoteStream.loginPin.requestId;
@@ -244,7 +277,12 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
         | (int(state.applied.antiAlias.enabled)<<16) | (int(state.applied.antiAlias.method)<<17)
         | (int(state.applied.srTarget)<<19) | (int(state.fgActive)<<22)
         | (int(vfgPresented)<<23) | (int(hud)<<24);
-    return int(state.transport) | effects;
+    return int(state.transport) | effects | (int(p->connection.unstable)<<28) | (int(receptionUpdated)<<29);
+}
+API bool portal_reception_stats_v1(Player* p,psflow::ReceptionStats* out) noexcept {
+    if(!p || !out || !p->connection.reception)return false;
+    *out=*p->connection.reception;
+    return true;
 }
 API int portal_tick(Player* p,int sidebar,bool show){return tickPresentation(p,sidebar,show,nullptr);}
 API int portal_tick_rect(Player* p,int x,int y,int width,int height,bool show){
@@ -268,6 +306,13 @@ API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
             q.frameGenerationBackend=engine::EnhancementSettings{}.frameGenerationBackend;
             q.multiplier=1;
         }
+        // Only enable the fast estimator at targets with a measured player benefit.
+        const auto target=q.srTarget;
+        const bool fastMotionTarget=target==pipeline::SrTarget::Uhd4K ||
+            target==pipeline::SrTarget::Uhd6K || target==pipeline::SrTarget::Uhd8K;
+        if(q.sr && q.videoSrQuality==0 && q.srMotion==engine::MotionSource::Automatic &&
+           fastMotionTarget && !q.dualSrEnabled && !q.nr && !q.usesDlaa() && q.multiplier==1)
+            q.flow=engine::FlowQuality::Performance;
         if(q.frameGenerationBackend==engine::FrameGenerationBackend::Vfg){
             q.hudLock=q.hudLock&&q.multiplier>1;
             q.dynamicHud=q.subtitleHold=q.hudLock;

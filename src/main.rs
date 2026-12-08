@@ -154,6 +154,9 @@ struct Portal {
     fullscreen: bool,
     feedback: Option<(usize, std::time::Instant)>,
     feedback_text: String,
+    connection_unstable: bool,
+    reception_reader: Option<player::ReadReception>,
+    reception: Option<player::ReceptionStats>,
     capturing: bool,
     report: Option<PathBuf>,
     capture_message: String,
@@ -183,6 +186,7 @@ struct Portal {
     pair_step: PairStep,
     pair_help_open: bool,
     fields: Vec<quality::Field>,
+    next_boost_option_indices: [usize; 7],
     values: Vec<f32>,
     page: Page,
     inputs: [String; 3],
@@ -292,6 +296,16 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
+        let next_boost_option_indices = [
+            "finalFpsOnly",
+            "nextBoostHud",
+            "nextBoostLowDelay",
+            "sr",
+            "videoSrQuality",
+            "srTarget",
+            "srMotion",
+        ]
+        .map(|path| fields.iter().position(|f| f.path == path).unwrap());
         let panel_stage = player::panel_stage();
         cx.spawn(async move |this, cx| {
             loop {
@@ -352,20 +366,31 @@ impl Portal {
                             }
                             let drawer_width = p.quick_motion.width(std::time::Instant::now());
                             let drawer_visible = p.quick_open || drawer_width > 0;
+                            let warning = p.connection_unstable
+                                && (playing
+                                    || (p.presentation == Presentation::Pip
+                                        && p.pip_rect.is_some()))
+                                && !p.modal_open();
+                            let feedback = playing
+                                && (!p.feedback_text.is_empty()
+                                    || p.next_boost_fg.final_fps.is_some());
                             let panel = (
                                 Rc::clone(&p.media),
-                                playing
-                                    && (drawer_visible
-                                        || !p.feedback_text.is_empty()
-                                        || p.next_boost_fg.final_fps.is_some()),
+                                (playing && drawer_visible) || warning || feedback,
                                 if drawer_visible {
                                     drawer_width.max(1)
+                                } else if warning && p.feedback_text.is_empty() {
+                                    158
                                 } else if p.feedback_text.is_empty() {
                                     100
                                 } else {
                                     QUICK_WIDTH
                                 },
-                                if drawer_visible { 0 } else { 48 },
+                                if drawer_visible {
+                                    0
+                                } else {
+                                    i32::from(warning) * 38 + i32::from(feedback) * 48
+                                },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
                                 p.player_rect.is_some(),
                             );
@@ -404,8 +429,30 @@ impl Portal {
                                 }
                             };
                             let native_fg_active = state & (1 << 22) != 0;
-                            let effects = state >> 8;
+                            let connection_unstable = state & (1 << 28) != 0;
+                            if connection_unstable != p.connection_unstable {
+                                p.connection_unstable = connection_unstable;
+                                cx.notify();
+                            }
+                            let effects = (state & 0x0fff_ff00) >> 8;
+                            let reception_updated = state & (1 << 29) != 0;
                             let state = state & 0xff;
+                            if reception_updated || (state != 2 && p.reception.is_some()) {
+                                let sample = if state == 2 && !p.local_preview {
+                                    p.reception_reader.and_then(|read| {
+                                        let mut sample = player::ReceptionStats::default();
+                                        unsafe { read(p.media.0, &mut sample) }.then_some(sample)
+                                    })
+                                } else {
+                                    None
+                                };
+                                if p.reception != sample {
+                                    p.reception = sample;
+                                    if p.quick_open {
+                                        cx.notify();
+                                    }
+                                }
+                            }
                             let phase = p.connection_wave.read(cx).phase;
                             if state != p.status || phase.confirming() {
                                 let next =
@@ -442,7 +489,7 @@ impl Portal {
                             } else {
                                 0
                             };
-                            let options = p.next_boost_options();
+                            let options = p.next_boost_options(backend);
                             if p.next_boost_fg.tick(
                                 &root,
                                 hwnd,
@@ -541,6 +588,9 @@ impl Portal {
             fullscreen: false,
             feedback: None,
             feedback_text: String::new(),
+            connection_unstable: false,
+            reception_reader: player::reception_reader(),
+            reception: None,
             capturing: false,
             report: None,
             capture_message: String::new(),
@@ -570,6 +620,7 @@ impl Portal {
             pair_step: PairStep::Search,
             pair_help_open: false,
             fields,
+            next_boost_option_indices,
             values,
             page: if preview.is_some() {
                 Page::Stream
@@ -1260,19 +1311,16 @@ impl Portal {
         } else {
             0
         };
-        self.next_boost_fg.blocks_pip(
-            wanted,
-            backend,
-            self.next_boost_options(),
-            wanted > 0 && next_boost_fg::runtime(backend).is_ok(),
-        )
+        self.next_boost_fg
+            .blocks_pip(wanted, backend, self.next_boost_options(backend), || {
+                next_boost_fg::runtime(backend).is_ok()
+            })
     }
-    fn next_boost_options(&self) -> next_boost_fg::Options {
-        next_boost_fg::Options {
-            final_only: self.setting_value("finalFpsOnly") > 0.,
-            hud: self.setting_value("nextBoostHud") > 0.,
-            low_delay: self.setting_value("nextBoostLowDelay") > 0.,
-        }
+    fn next_boost_options(&self, backend: u32) -> next_boost_fg::Options {
+        next_boost_fg::Options::from_settings(
+            backend,
+            self.next_boost_option_indices.map(|i| self.values[i]),
+        )
     }
     fn dialog_fields(&self) -> &'static [usize] {
         if self.page == Page::Login {
@@ -2052,12 +2100,19 @@ impl Render for Portal {
                 .font(typography::body_font())
                 .text_size(px(16.))
                 .line_height(relative(1.5))
-                .bg(rgb(PANEL))
+                .bg(rgb(if !drawer_visible && self.connection_unstable {
+                    0x191b1d
+                } else {
+                    PANEL
+                }))
                 .relative()
                 .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
                 .when(drawer_visible, |d| d.child(self.quick_panel(cx)))
+                .when(!drawer_visible && self.connection_unstable, |d| {
+                    d.child(Self::connection_warning())
+                })
                 .when(
                     !drawer_visible
                         && (!self.feedback_text.is_empty()

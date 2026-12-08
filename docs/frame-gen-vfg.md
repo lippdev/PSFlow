@@ -27,11 +27,17 @@ cmake -S native -B "$work/native" -G Ninja -DCMAKE_BUILD_TYPE=Release `
   "-DVEYRA_CUDA_DRIVER_INCLUDE_DIR=$cudaHeaders" "-DVEYRA_NVENC_HEADERS_ROOT=$nvencHeaders" `
   "-DVEYRA_DLSS_SDK_ROOT=$dlssSdk" "-DVEYRA_NVOF_SDK_ROOT=$opticalFlowSdk" `
   -DVEYRA_ENABLE_D3D12_DEBUG=OFF -DVEYRA_ENABLE_EXPERIMENTAL_DLSSNR=ON
-cmake --build "$work/native" --target portal_media remote_vfg_policy_test
-ctest --test-dir "$work/native" -R remote_vfg_policy --output-on-failure
+cmake --build "$work/native" --target portal_media remote_vfg_policy_test remote_connection_test
+ctest --test-dir "$work/native" -R '^remote_(vfg_policy|connection)$' --output-on-failure
 $env:PORTAL_NATIVE_DIR = "$work/native"
 cargo build --locked
 ```
+
+Na reprodução remota, o player mantém o vídeo original em movimento enquanto prepara a super-resolução em segundo plano ao partir de uma cadeia sem efeitos. A troca ocorre quando o novo processamento está pronto. O FG externo recebe a mesma superfície de vídeo durante a preparação.
+
+Em `stream.log`, `present-cost` informa se a SR estava ativa e divide o tempo de preparação entre a consulta ao cliente da janela, o estado da janela, a preparação de escala e HDR, a leitura da superfície e a atualização de tamanho e metadados. Uma apresentação de 80 ms ou mais gera uma amostra imediata. Esses tempos de CPU ajudam a investigar travadas entre quadros durante a partida.
+
+Para reproduzir a ativação, compile também o alvo `remote_sr_replay_test` e coloque o executável ao lado das dependências do pacote. Execute `remote_sr_replay_test.exe <vídeo-1080p60> <arquivo-de-log>` com um clipe de pelo menos 20 segundos e uma GPU compatível com RTX Video SR. O teste usa o agendador ao vivo, solicita saída 2560×1440, conta apresentações do vídeo original durante a preparação, espera a primeira apresentação ampliada e exercita cancelamento e reabertura.
 
 Os caminhos acima apontam para prefixos de desenvolvimento x64, não para uma instalação do app:
 
@@ -46,5 +52,11 @@ O empacotador existente recebe `-NativeBuild "$work/native"`, `-RuntimeAssets` e
 **Licenças.** A fonte do motor e os passes de HUD são GPL-3.0; veja `LICENSE` e `THIRD_PARTY_NOTICES.md` na fonte correspondente, incluindo a atribuição ao PushFPS (`GPL-3.0-or-later`). O [exemplo oficial Maxine](https://github.com/NVIDIA-Maxine/VFX-SDK-Samples/tree/52011f89c1741d06b40ea312af1f20be8be9ec62) é MIT e não é incorporado. O SDK binário (inclusive a DLL de efeito com modelos), runtime CUDA e pesos não herdam MIT ou GPL: o wheel inclui os termos NVIDIA de software, de produtos de IA, a licença de modelo e avisos de terceiros. Termos de modelo não autorizam, por si sós, a publicação de um pacote com o SDK. O repositório não inclui esses arquivos. Montar um pacote de QA para teste local não concede autorização de redistribuição.
 
 ## Teste simples com o mesmo vídeo
+
+Para medir a apresentação isoladamente, compile o alvo upstream `veyra_present_scaling_tests` e execute `veyra_present_scaling_tests.exe --shader-dir dist/shaders` com os shaders do pacote que está sendo avaliado. O teste usa tempos de GPU e verifica a imagem em ampliação, redução, rotação e HDR. Na redução de 4K para 720p o apresentador pula linhas de peso zero. O passe de redução da Super Resolução também calcula apenas os pesos que cada pixel usa. Ao comparar builds, mantenha o adaptador, as dimensões e o conteúdo iguais e alterne a ordem das rodadas.
+
+Para comparar Frame Gen e Super Resolução no player, use o mesmo clipe de 1080p60, saída de 1440p e geração 2×. Faça quatro rodadas na ordem anterior, nova, nova, anterior. Confirme no `stream.log` qual gerador, upscaler e provedor de fluxo óptico foram usados. Entre os quadros 240 e 660, compare a mediana dos valores de `gpuFlowP95Ms`, `gpuFgBatchP95Ms` e `gpuSrP95Ms` por rodada. Confira também as submissões e expirações no fechamento da sessão.
+
+Na RTX 3070, o FSR 3.1 usou fluxo óptico NVIDIA e manteve 119–120 submissões/s nas quatro rodadas com a mudança em `FlowFill`. O P95 do fluxo variou de 7,30 a 7,61 ms antes e de 7,15 a 7,65 ms depois. O ganho isolado apareceu em regiões de cor repetida, onde a busca pôde terminar cedo. Nos testes D3D12, os dois modos de `FlowFill` produziram os mesmos vetores da versão anterior em cinco cenas. O passe `FlowClaim` do FidelityFX também manteve os resultados nas cinco cenas. Para validar desempenho em Radeon, repita a comparação nesse hardware com o provedor de fluxo FidelityFX ativo.
 
 Abra `psflow.exe --test-video "C:/QA/30fps-hud.mp4"`. No painel **Frame Generation**, selecione **Interno** e **NVIDIA VFG (interno)**. Compare **Desligado (1×)**, **2× com Proteção automática do HUD desligada** e **2× com a proteção ligada**. Para não perder o início do vídeo, escolha a condição, encerre e abra o mesmo clipe de novo. Mantenha janela, monitor e restantes filtros iguais. Aguarde a confirmação no painel ou confira `vfg-state` em `%LOCALAPPDATA%/VeloraNR-test-video/stream.log`; se não houver `vfgPresented=true` nas rodadas 2×, não compare o resultado como NVIDIA VFG. Use a pista sem HUD como referência visual, não como se fosse um canal de HUD do console. Teste perdas de prazo e a cadência do Remote Play separadamente; o arquivo não passa pela fila de rede/decodificação do PS5.

@@ -28,6 +28,8 @@ Para incluir o motor e os pacotes NVIDIA e Intel instalados nessa pasta no pacot
 
 **F10** abre os Ajustes rápidos pelo teclado; **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor, depois o painel. Ao fixar o painel com Next Boost ativo, ele continua sobreposto e não redimensiona a janela capturada.
 
+Em **Transmissão**, o bitrate mostra quantos megabits de vídeo chegaram do PS5 no último segundo. O painel também mostra o limite usado ao conectar, os FPS recebidos e decodificados e o total de quadros perdidos desde o início da conexão. O seletor **Limite na próxima conexão** permite salvar outro valor enquanto você joga.
+
 Com uma ponte atualizada, **Espaço** ou **Pausar** alterna o estado de reprodução. O quadro fica visível enquanto o motor está pausado. Com uma ponte sem o export `portal_pause` ou durante a captura Next Boost, o controle fica indisponível.
 
 Com uma ponte de vídeo compatível, **F9** volta ao painel com o vídeo em PiP. PiP fica indisponível enquanto o Next Boost está ativo ou iniciando, sem interromper o gerador. Para ativar Next Boost a partir do PiP, escolha **Expandir** e ative o gerador nos ajustes do player.
@@ -41,6 +43,8 @@ Para verificar o NVIDIA VFG, selecione **Frame Generation → Interno → NVIDIA
 Para testar resets e desvinculação sem alcançar dados reais, veja [a revisão local em um perfil descartável](docs/teste-local-windows.md).
 
 ## Fluidez e diagnóstico
+
+Durante o jogo, **Conexão instável** aparece no canto superior esquerdo quando o receptor do PS5 observa perda ou interrupções na chegada do vídeo. O aviso desaparece após três segundos de recepção estável. Nos Ajustes rápidos, o estado da conexão aparece ao lado de **Transmissão**.
 
 Em **Ajustes rápidos**, **Medir cadência · 15 s** registra os intervalos entre apresentações submetidas ao kernel gráfico pelo renderer e pelo motor Next Boost. A captura usa ETW do Windows. O relatório preserva os eventos dos processos do PSFlow e do motor. Uma medição com perdas é identificada como parcial. Se o Windows recusar a permissão de rastreamento, o painel informa e o streaming continua.
 
