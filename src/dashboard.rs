@@ -1,20 +1,41 @@
 use super::*;
 use std::borrow::Cow;
 
-fn numeric_font(cx: &App) -> &'static str {
-    static FAMILY: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
-    FAMILY.get_or_init(|| {
-        if cx
-            .text_system()
-            .all_font_names()
-            .iter()
-            .any(|name| name == "Cascadia Mono")
-        {
-            "Cascadia Mono"
-        } else {
-            "Consolas"
-        }
-    })
+// A short sweep shares the page transition clock. The field is static at rest.
+fn dot_band(tint: u32, progress: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let pitch = 5.;
+            let columns = (f32::from(bounds.size.width) / pitch) as usize;
+            for col in 0..columns {
+                let x = col as f32 / columns as f32;
+                let ridge = 1.5 + 1.3 * (col as f32 * 0.085).sin();
+                let sweep = (1. - (x - (1.3 * progress - 0.15)).abs() * 9.).max(0.);
+                for row in 0..4 {
+                    let wave = (1. - (row as f32 - ridge).abs() * 0.38).max(0.);
+                    let alpha = 0.09 + 0.60 * wave * (1. - x).powi(2) + 0.30 * sweep;
+                    let origin =
+                        bounds.origin + point(px(col as f32 * pitch), px(row as f32 * pitch));
+                    window.paint_quad(fill(
+                        Bounds::new(origin, size(px(2.), px(2.))),
+                        rgba((tint << 8) | (255. * alpha) as u32),
+                    ));
+                }
+            }
+        },
+    )
+    .w_full()
+    .h(px(17.))
+    .flex_shrink_0()
+}
+
+fn panel_surface() -> Div {
+    div()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .rounded_xl()
 }
 
 const NR_PRIMARY: &[&str] = &["nrLayers[0].sizePolicy", "nrLayers[0].model.intensity"];
@@ -175,18 +196,22 @@ impl Portal {
                         .child("Restaurar padrões"),
                 )
             });
-        div()
+        let heading_row = div()
             .flex()
             .flex_wrap()
             .items_end()
             .justify_between()
             .gap_4()
-            .pb(px(if width <= 1140. { 16. } else { 24. }))
-            .when(searchable, |d| {
-                d.border_b_1().border_color(rgb(BORDER)).mb_6()
-            })
             .child(heading)
-            .when(searchable || reset.is_some(), |d| d.child(tools))
+            .when(searchable || reset.is_some(), |d| d.child(tools));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .mb_4()
+            .flex_shrink_0()
+            .child(heading_row)
+            .child(dot_band(ACCENT, self.chrome.content_progress()))
     }
 
     pub(super) fn effect_health(&self, fg: bool) -> Div {
@@ -522,10 +547,11 @@ impl Portal {
             .px_3()
             .py(px(5.))
             .rounded_full()
-            .bg(rgb(0x191b24))
+            .bg(rgb(BUTTON))
             .border_1()
             .border_color(rgb(CONTROL_BORDER))
             .text_size(px(12.))
+            .font_family(MONO_FONT)
             .text_color(rgb(TEXT))
             .when_some(color, |d, color| {
                 d.child(div().size(px(7.)).rounded_full().bg(rgb(color)))
@@ -833,6 +859,7 @@ impl Portal {
                     .px_3()
                     .py_2()
                     .overflow_y_scroll()
+                    .child(dot_band(ACCENT, 1.))
                     .track_scroll(&self.quick_scroll)
                     .on_scroll_wheel(cx.listener(|p, _, w, cx| {
                         if p.menu_in(w) {
@@ -1529,8 +1556,8 @@ impl Portal {
             .p(px(3.))
             .rounded_full()
             .border_1()
-            .bg(rgb(if enabled { 0xf5f5f7 } else { 0x2a2c34 }))
-            .border_color(rgb(if enabled { 0xffffff } else { CONTROL_BORDER }))
+            .bg(rgb(if enabled { ACCENT } else { BUTTON }))
+            .border_color(rgb(if enabled { ACCENT } else { CONTROL_BORDER }))
             .child(
                 div()
                     .size(px(18.))
@@ -1671,7 +1698,7 @@ impl Portal {
                     .items_center()
                     .justify_center()
                     .text_size(px(13.5))
-                    .font_family(numeric_font(cx))
+                    .font_family(MONO_FONT)
                     .text_color(rgb(MUTED))
                     .child(value.to_string().replace('.', ",")),
             )
@@ -1713,7 +1740,7 @@ impl Portal {
             .border_b_2()
             .focus(|d| d.shadow(chrome::focus_ring()))
             .border_color(if active {
-                rgb(TEXT).into()
+                rgb(ACCENT).into()
             } else {
                 rgba(0x00000000)
             })
@@ -1761,18 +1788,17 @@ impl Portal {
     }
 
     fn flow_layout(lead: Div, controls: Div, split: bool, divider: bool) -> Div {
-        div()
+        panel_surface()
             .w_full()
             .flex()
             .flex_shrink_0()
             .items_start()
             .when(!split, |d| d.flex_col())
-            .gap(px(if split { 40. } else { 18. }))
-            .pt(px(if divider { 28. } else { 6. }))
-            .pb(px(28.))
-            .when(divider, |d| d.border_t_1().border_color(rgb(BORDER)))
+            .gap(px(if split { 24. } else { 16. }))
+            .p_4()
+            .when(divider, |d| d.mt_3())
             .child(if split {
-                lead.w(px(290.)).flex_shrink_0()
+                lead.w(relative(0.31)).flex_shrink_0()
             } else {
                 lead.w_full()
             })
@@ -2063,7 +2089,7 @@ impl Portal {
         action: Action,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let active_bg = 0x25272e;
+        let active_bg = 0x2c2736;
         Self::action_target(id, action, cx)
             .relative()
             .focus(|d| d.shadow(chrome::focus_ring()))
@@ -2085,7 +2111,7 @@ impl Portal {
             .when(active, |d| d.bg(rgb(active_bg)))
             .hover(move |d| d.bg(rgb(if active { active_bg } else { 0x1b1d22 })))
             .when_some(glyph, |d, glyph| {
-                d.child(icon(glyph, if active { TEXT } else { MUTED }))
+                d.child(icon(glyph, if active { ACCENT } else { MUTED }))
             })
             .child(div().flex_1().child(label))
     }
@@ -2094,11 +2120,11 @@ impl Portal {
         match self.status {
             1 if self.session_chrome == chrome::Session::Reopening => ("Reconectando…", FOCUS),
             1 => ("Conectando…", FOCUS),
-            2 => ("Em reprodução", 0xf5f5f7),
-            3 => ("Pausado", FOCUS),
+            2 => ("Em reprodução", 0xb4e199),
+            3 => ("Pausado", 0xffca71),
             5 => ("Desconectando…", MUTED),
-            6 => ("Falha na sessão", 0xe4e5ea),
-            _ if self.profile.is_file() => ("Vinculado", 0xf5f5f7),
+            6 => ("Falha na sessão", 0xff8799),
+            _ if self.profile.is_file() => ("Vinculado", 0xb4e199),
             _ => ("Não vinculado", SUBTLE),
         }
     }
@@ -2350,7 +2376,11 @@ impl Portal {
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
                         .child("PSFlow Desktop")
-                        .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                        .child(
+                            div()
+                                .font_family(MONO_FONT)
+                                .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                        ),
                 ),
         )
     }
@@ -2440,14 +2470,13 @@ impl Portal {
                     cx,
                 ))
             });
-        div()
+        panel_surface()
             .flex()
             .items_center()
             .gap(px(if compact { 24. } else { 32. }))
             .min_h(px(if short || compact { 240. } else { 272. }))
             .py(px(if compact || short { 16. } else { 24. }))
-            .border_y_1()
-            .border_color(rgb(BORDER))
+            .px_5()
             .child(
                 div()
                     .flex_1()
@@ -2535,6 +2564,8 @@ impl Portal {
 
     fn bitrate_control(&self, quick: bool, cx: &Context<Self>) -> AnyElement {
         let trigger = Self::button_base(6, Action::OpenMenu(chrome::MenuSpec::Bitrate), cx)
+            .font_family(MONO_FONT)
+            .text_size(px(13.))
             .child(format!("{} Mbps", self.bitrate))
             .on_key_down(cx.listener(|p, event: &KeyDownEvent, w, cx| {
                 if matches!(event.keystroke.key.as_str(), "up" | "down") {
@@ -2602,7 +2633,7 @@ impl Portal {
             )
         });
 
-        div().flex().items_start()
+        panel_surface().flex().items_start().mt_3().px_4()
             .when(!split, |d| d.flex_col())
             .gap(px(if compact { 24. } else { 40. }))
             .pt(px(if compact { 24. } else { 32. })).pb(px(if compact { 16. } else { 24. }))

@@ -456,7 +456,7 @@ impl Motion {
     }
 
     pub(super) fn enter_content(&mut self, session: bool) {
-        self.content = self.entrance(self.content, 0.88, CONTENT, session || self.pointer);
+        self.content = self.entrance(self.content, 0., CONTENT, session || self.pointer);
     }
 
     fn sample(&self, value: Tween, duration: Duration) -> f32 {
@@ -467,6 +467,10 @@ impl Motion {
     }
 
     pub(super) fn content_opacity(&self) -> f32 {
+        0.88 + 0.12 * self.content_progress()
+    }
+
+    pub(super) fn content_progress(&self) -> f32 {
         self.sample(self.content, CONTENT)
     }
 

@@ -12,24 +12,25 @@ mod typography;
 
 use typography::TrackedText;
 
-const BACKGROUND: u32 = 0x0e0f11;
-const PANEL: u32 = 0x18191d;
-const TEXT: u32 = 0xf5f5f7;
-const MUTED: u32 = 0x9b9da6;
+const BACKGROUND: u32 = 0x0e1011;
+const PANEL: u32 = 0x191b1d;
+const TEXT: u32 = 0xf5f4f1;
+const MUTED: u32 = 0xabaeb4;
 const SUBTLE: u32 = 0x8b8d96;
-const BUTTON: u32 = 0x1c1e23;
-const BUTTON_HOVER: u32 = 0x262830;
-const ACCENT: u32 = 0xffffff;
-const ACCENT_HOVER: u32 = 0xe4e5ea;
-const BORDER: u32 = 0x26282f;
+const BUTTON: u32 = 0x222528;
+const BUTTON_HOVER: u32 = 0x303238;
+const ACCENT: u32 = 0xbfa5ff;
+const ACCENT_HOVER: u32 = 0xd5c3ff;
+const BORDER: u32 = 0x37393e;
 const CONTROL_BORDER: u32 = 0x3a3d46;
-const FOCUS: u32 = 0xffffff;
+const FOCUS: u32 = ACCENT;
 const QUICK_WIDTH: i32 = 352;
 const COMPACT_SIDEBAR: f32 = 232.;
 const DESKTOP_SIDEBAR: f32 = 252.;
 const EDGE: i32 = 14;
 const DISPLAY_FONT: &str = "PSFlow Bricolage";
 const BODY_FONT: &str = "PSFlow Source Sans";
+const MONO_FONT: &str = "JetBrains Mono";
 const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
@@ -2081,7 +2082,6 @@ impl Render for Portal {
         .flatten();
         let waiting = page == Page::Stream && self.status == 1;
         let compact = width <= 1140.;
-        let split = width >= 820.;
         let sidebar_width = if compact {
             COMPACT_SIDEBAR
         } else {
@@ -2094,6 +2094,7 @@ impl Render for Portal {
         };
         let workspace_width = width - if player { 0. } else { sidebar_width };
         let gutter = inset + ((workspace_width - 1040.) / 2.).max(0.);
+        let split = workspace_width - 2. * gutter >= 640.;
         let mut col = div()
             .id(("content", page as usize))
             .min_w_0()
