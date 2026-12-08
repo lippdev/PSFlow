@@ -157,9 +157,15 @@ impl NextBoostFg {
         self.requested != wanted
             || (wanted > 0 && (backend != self.backend || options != self.options))
     }
-    pub fn blocks_pip(&self, wanted: u32, backend: u32, options: Options, available: bool) -> bool {
+    pub fn blocks_pip(
+        &self,
+        wanted: u32,
+        backend: u32,
+        options: Options,
+        available: impl FnOnce() -> bool,
+    ) -> bool {
         self.child.is_some()
-            || (wanted > 0 && available && self.request_changed(wanted, backend, options))
+            || (wanted > 0 && self.request_changed(wanted, backend, options) && available())
     }
 
     pub fn hud_status(&self, requested: bool, backend: u32, multiplier: f32) -> &'static str {
@@ -537,13 +543,13 @@ mod tests {
     fn only_a_pending_request_with_a_runtime_blocks_pip_before_spawn() {
         let mut motion = NextBoostFg::default();
         let options = Options::default();
-        assert!(motion.blocks_pip(2, 9, options, true));
-        assert!(!motion.blocks_pip(2, 9, options, false));
-        assert!(!motion.blocks_pip(0, 9, options, true));
+        assert!(motion.blocks_pip(2, 9, options, || true));
+        assert!(!motion.blocks_pip(2, 9, options, || false));
+        assert!(!motion.blocks_pip(0, 9, options, || panic!("capture is off")));
         motion.requested = 2;
         motion.backend = 9;
-        assert!(!motion.blocks_pip(2, 9, options, true));
-        assert!(motion.blocks_pip(3, 9, options, true));
+        assert!(!motion.blocks_pip(2, 9, options, || panic!("unchanged request")));
+        assert!(motion.blocks_pip(3, 9, options, || true));
         assert!(motion.blocks_pip(
             2,
             9,
@@ -551,7 +557,7 @@ mod tests {
                 hud: true,
                 ..options
             },
-            true
+            || true
         ));
     }
 

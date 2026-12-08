@@ -98,3 +98,34 @@
 +                                ++generatedDropDeadline;++s.dropped;++s.handled;++s.next;s.deadlineStart.reset();s.capacityStart.reset();continue;
                              }
                              if(privateTrace&&s.capacityStart)traceCpu("DisplayCapacityWait",batch.batch,optionalNow,elapsedMs(*s.capacityStart),&item);
+--- a/shaders/PresentBlit.hlsl
++++ b/shaders/PresentBlit.hlsl
+@@ -153,4 +153,4 @@
+
+-// One row of the 8x8 pattern: eight taps along x at one y position. Every tap
+-// is fetched (zero-weight ones add nothing), so the fetches issue together.
++// A zero-weight row contributes neither color nor HDR bounds. Within an active
++// row issue the eight taps together to keep the texture fetches parallel.
+ void MinifyRow8(float y,float wy,bool center,float4 px0,float4 px1,float4 wx0,float4 wx1,float2 size,
+@@ -158,2 +158,3 @@
+ {
++    if (wy == 0.0) return;
+     [unroll]for(int i=0;i<8;++i){
+--- a/shaders/Lanczos2Reduce.hlsli
++++ b/shaders/Lanczos2Reduce.hlsli
+@@ -169,6 +169,11 @@
+     }
+-    for (uint x = thread.y; x < size.x && thread.x < count.x; x += 8)
+-        horizontalWeights[thread.x][x] = Weight(sx, first.x + int(x));
+-    for (uint y = thread.x; y < size.y && thread.y < count.y; y += 8)
+-        verticalWeights[thread.y][y] = Weight(sy, first.y + int(y));
++    // Each output reads only its own filter span within the shared source tile.
++    if (thread.x < count.x) {
++        for (int x = sx.first + int(thread.y); x < sx.end; x += 8)
++            horizontalWeights[thread.x][x-first.x] = Weight(sx,x);
++    }
++    if (thread.y < count.y) {
++        for (int y = sy.first + int(thread.x); y < sy.end; y += 8)
++            verticalWeights[thread.y][y-first.y] = Weight(sy,y);
++    }
+     GroupMemoryBarrierWithGroupSync();
