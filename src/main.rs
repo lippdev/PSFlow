@@ -2261,24 +2261,7 @@ fn main() {
     // Set the renderer mode before GPUI starts any threads.
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     Application::new().with_assets(dashboard::Assets).run(|cx| {
-        cx.text_system()
-            .add_fonts(vec![
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-400.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-700.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-520.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-560.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-620.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-650.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-660.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-680.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-700.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-740.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-780.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-800.ttf")),
-            ])
-            .expect("carregar fontes do PSFlow");
+        typography::register_fonts(cx.text_system());
 
         let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
         let main = cx

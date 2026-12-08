@@ -49,7 +49,7 @@ Em **Ajustes rápidos**, **Medir cadência · 15 s** registra os intervalos entr
 ## Git Flow
 
 - `main` começa com o código-fonte inicial; isso não indica a existência de uma release ou instalador.
-- Quando houver uma branch `develop`, use-a para integração: abra branches `feature/<nome>` a partir dela e envie os PRs de volta para ela.
-- Prepare versões em `release/<versão>` e correções urgentes em `hotfix/<nome>` a partir de `main`. Integre ambas em `main` e `develop`.
-- Use commits convencionais, como `feat(discovery): detect consoles on the LAN`. Os PRs incluem resumo, mudanças, verificação e documentação.
+- Use `develop` para integrar as atualizações do dia a dia. Abra uma branch `feature/<nome>` a partir dela, publique a branch no GitHub e envie o PR de volta para `develop`.
+- Abra `release/<versão>` a partir de `develop` para preparar uma versão. Para uma correção urgente em produção, abra `hotfix/<nome>` a partir de `main`. Integre ambas em `main` e `develop`.
+- Registre cada atualização verificada em um commit convencional, como `feat(discovery): detect consoles on the LAN`. Os PRs incluem resumo, mudanças, verificação e documentação.
 - Antes do push, aplique a skill [ship do LippStack](https://github.com/lippdev/lippstack) para revisar o diff, executar os testes e validar o build.
