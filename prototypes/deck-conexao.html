@@ -111,6 +111,52 @@ dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
   top: 24px;
 }
 
+.stage-stack { display:none; }
+[data-layout="pilha"] .stage-stack:not(:empty) {
+  display:grid; align-content:end; padding:10px clamp(10px,2vw,22px);
+  min-height:150px; background:var(--ground);
+}
+[data-layout="pilha"] .stage-stack:not(:empty) + .matrix { display:none; }
+.stage-sheet {
+  position:relative; padding:12px 15px; background:var(--panel);
+  border:1px solid var(--line); border-radius:10px;
+  transform-origin:50% 0; transition:transform 220ms cubic-bezier(.23,1,.32,1);
+}
+.stage-sheet.complete {
+  margin-bottom:-9px; padding:5px 14px 13px; background:var(--surface);
+  color:var(--muted); transform:scaleX(var(--depth,.97));
+}
+.stage-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.stage-head strong { font-size:16px; }
+.stage-head small,.stage-note { font:12px/1.5 var(--mono); color:var(--muted); }
+.stage-note { margin-top:7px; }
+.stage-light {
+  position:relative; overflow:hidden; height:33px; margin-top:8px; border-radius:3px;
+  background:radial-gradient(ellipse at 33% 130%,transparent 23%,var(--tint) 63%,transparent 84%) 0 0/90px 38px,var(--tint);
+  background-blend-mode:multiply;
+  mask-image:radial-gradient(circle at center,#000 1.2px,transparent 1.7px);
+  mask-size:4px 4px;
+}
+.stage-light::after {
+  content:""; position:absolute; inset:0;
+  background:linear-gradient(90deg,#fff 0,var(--tint) 3px,#414549 12px,#37393e 24px);
+  animation:led-sweep var(--duration) linear both;
+}
+.stage-sheet.failed { --tint:#ff758b!important; border-color:#894551; }
+.stage-sheet.failed .stage-head { color:var(--tint); }
+.stage-sheet.failed .stage-light::after { animation:none; transform:translateX(70%); }
+.stage-sheet.success .stage-head { color:var(--green); }
+@keyframes led-sweep { from{transform:translateX(0)} to{transform:translateX(101%)} }
+@keyframes sheet-in { from{opacity:.45;transform:perspective(600px) rotateX(-8deg) translateY(8px)} to{opacity:1;transform:none} }
+@keyframes detail-in { from{opacity:0} to{opacity:1} }
+@media(prefers-reduced-motion:no-preference) {
+  .stage-sheet.current { animation:sheet-in 240ms cubic-bezier(.23,1,.32,1); }
+  .stage-sheet.current .stage-note,.stage-sheet.current .stage-light { animation:detail-in 160ms 60ms both; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .stage-sheet { transition:none; }
+  .stage-light::after { animation:none; transform:translateX(50%); }
+}
 </style>
 <main class="shell" data-layout="pilha">
 <header><div class="brand"><img src="../assets/psflow-logo.png" alt="">PSFlow</div><span class="meta">Protótipo local</span></header>
@@ -119,6 +165,7 @@ dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
 <section class="deck" aria-label="Console"><div class="card">
 <div class="cap line"><span>Sessão</span><output id="status" class="status">Pronto para conectar</output></div>
 <div class="hero"><div><h2 id="name">PlayStation 5</h2><span id="address" class="serial">192.168.1.50</span></div><img src="../assets/console-ascii.png" alt="PlayStation 5 em arte ASCII"></div>
+<div class="stage-stack" aria-label="Etapas da sessão"></div>
 <div class="matrix" aria-hidden="true"></div>
 <div class="foot"><button class="action" id="connect">Conectar</button><button class="config" id="bitrate" aria-haspopup="dialog"><span>Bitrate</span><b>100 Mbps</b> ⌄</button></div>
 </div></section>
@@ -186,6 +233,7 @@ function state(next) {
 }
 function reset() {
   clearTimeout(timer);
+  $('.stage-stack').replaceChildren();
   const mode = scenario.value; host = mode==='empty'?'':'192.168.1.50';
   $('#name').textContent=mode==='empty'?'Buscar console':mode==='long'?'PlayStation 5 da sala de jogos do apartamento':'PlayStation 5';
   $('#address').textContent=host || 'Informe o IP do PS5'; $('#manual').hidden=mode!=='empty';
@@ -193,10 +241,70 @@ function reset() {
   log(mode==='empty'?'Busca concluída. Nenhum console encontrado.':mode==='rest'?'Console em repouso encontrado.':'Console vinculado encontrado na rede.');
 }
 scenario.onchange=reset;
+function playStack(waking) {
+  const stack = $('.stage-stack');
+  stack.replaceChildren();
+  const stages = [
+    ...(waking ? [['Despertando PS5','Enviando comando de despertar.',1250,'var(--yellow)']] : []),
+    ['Localizando PS5','Buscando o console na rede local.',1650,'#71cfff'],
+    ['Conectando','Negociando a sessão com o PS5.',2100,'var(--led)'],
+    ['Preparando vídeo','Aguardando o primeiro quadro.',1400,'var(--green)']
+  ];
+  const started = performance.now();
+  const seconds = ms => (ms/1000).toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+' s';
+  function sheet(title, stamp, message) {
+    const card = document.createElement('article');
+    card.className='stage-sheet current';
+    card.innerHTML='<div class="stage-head"><strong></strong><small></small></div><div class="stage-light" aria-hidden="true"></div><p class="stage-note"></p>';
+    card.querySelector('strong').textContent=title;
+    card.querySelector('small').textContent=stamp;
+    card.querySelector('p').textContent=new Date().toLocaleTimeString('pt-BR')+'  '+message;
+    stack.append(card);
+    log(message);
+    return card;
+  }
+  function advance(index) {
+    if (index===stages.length) {
+      state('streaming');
+      const summary=sheet('Transmitindo',seconds(performance.now()-started),'Transmissão simulada iniciada.');
+      summary.classList.add('success');
+      summary.querySelector('.stage-light').remove();
+      return;
+    }
+    const [title,message,duration,tint]=stages[index];
+    const start=performance.now();
+    const card=sheet(title,'Em andamento',message);
+    card.style.setProperty('--duration',duration+'ms');
+    card.style.setProperty('--tint',tint);
+    const failed=scenario.value==='fail' && title==='Conectando';
+    timer=setTimeout(()=>{
+      const elapsed=seconds(performance.now()-start);
+      card.querySelector('small').textContent=elapsed;
+      if (failed) {
+        state('fail');
+        card.classList.add('failed');
+        card.querySelector('strong').textContent='Falha ao conectar';
+        const detail='O console não respondeu. Verifique a rede.';
+        card.querySelector('p').textContent=new Date().toLocaleTimeString('pt-BR')+'  '+detail;
+        log(detail);
+        return;
+      }
+      card.className='stage-sheet complete';
+      card.querySelector('.stage-light').remove();
+      card.querySelector('p').remove();
+      [...stack.children].forEach((item,i)=>item.style.setProperty('--depth',1-.022*(stack.children.length-i)));
+      advance(index+1);
+    },failed ? duration*.7 : duration);
+  }
+  advance(0);
+}
 connect.onclick=()=>{
   clearTimeout(timer);
+  $('.stage-stack').replaceChildren();
   if(phase==='connecting'||phase==='streaming') {log(phase==='connecting'?'Tentativa cancelada.':'Sessão encerrada.');state('ready');return;}
-  const waking=phase==='rest'; state('connecting'); log(waking?'Enviando comando de despertar.':'Abrindo conexão com o PS5.');
+  const waking=phase==='rest'; state('connecting');
+  if (shell.dataset.layout==='pilha') {playStack(waking);return;}
+  log(waking?'Enviando comando de despertar.':'Abrindo conexão com o PS5.');
   timer=setTimeout(()=>{
     if(scenario.value==='fail'){state('fail');log('O console não respondeu. Verifique a rede.');return;}
     state('streaming');log('Transmissão simulada iniciada.');
