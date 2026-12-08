@@ -5,6 +5,7 @@ use std::sync::Arc;
 pub(super) fn register_fonts(text_system: &TextSystem) {
     text_system
         .add_fonts(vec![
+            Cow::Borrowed(include_bytes!("../assets/JetBrainsMono-Regular.ttf")),
             Cow::Borrowed(include_bytes!("../assets/SourceSans3-400.ttf")),
             Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
             Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
@@ -148,7 +149,7 @@ mod tests {
     };
 
     #[test]
-    fn display_titles_shape_with_bricolage_on_windows() {
+    fn native_titles_and_technical_values_use_their_embedded_fonts() {
         Application::headless().run(|cx| {
             register_fonts(cx.text_system());
             let window = cx
@@ -173,6 +174,25 @@ mod tests {
                         "DirectWrite did not register the Bricolage family under the name used by PSFlow"
                     );
                     let title = "Ajustes rápidos";
+                    let mono = font(crate::MONO_FONT);
+                    assert!(text_system.all_font_names().iter().any(|family| family == crate::MONO_FONT));
+                    let value = "100 Mbps";
+                    let mono_line = text_system.shape_line(
+                        value.into(),
+                        px(13.),
+                        &[TextRun {
+                            len: value.len(),
+                            font: mono.clone(),
+                            color: rgb(0xffffff).into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    let mono_id = text_system.resolve_font(&mono);
+                    assert_ne!(mono_id, text_system.resolve_font(&font(".SystemUIFont")));
+                    assert!(!mono_line.runs.is_empty() && mono_line.runs.iter().all(|run| run.font_id == mono_id));
                     for weight in [700., 740., 780., 800.] {
                         let weight = FontWeight(weight);
                         let display = Font {
