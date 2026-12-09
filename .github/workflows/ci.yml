@@ -93,13 +93,15 @@ jobs:
         shell: pwsh
         run: |
           python scripts/ci/package-windows.py --exe target/release/psflow.exe --native "$env:WORK/native" --engine "$env:WORK/sources/Veyra-2.2.2-source" --prefix "$env:WORK/v/installed/x64-windows" --prefix "$env:WORK/v/installed/x64-windows-static" --dovi "$env:WORK/dovi" --dovi-source "$env:WORK/dovi-src" --sdk "$env:WORK/dlss" --sdk "$env:WORK/nvof" --sdk "$env:WORK/nvenc" --sdk "$env:WORK/ffx" --sdk "$env:WORK/xess" --sdk "$env:WORK/amf" --sdk "$env:WORK/cuda/cuda_cudart-windows-x86_64-12.9.79-archive" --output package
+      - name: Build, install, upgrade and uninstall the Windows setup
+        run: python scripts/ci/build-installer.py package installer-output --smoke
       - name: Record test results and download size
         if: ${{ !cancelled() && hashFiles('reports/windows.xml') != '' }}
         shell: pwsh
         run: |
           $extra = @()
           if (Test-Path reports/rust.txt) { $extra += '--cargo','reports/rust.txt' }
-          if ($zip = Get-ChildItem package/*.zip -ErrorAction SilentlyContinue) { $extra += '--package',$zip.FullName }
+          if (Test-Path installer-output/PSFlow-Setup.exe) { $extra += '--package','installer-output/PSFlow-Setup.exe' }
           python scripts/ci/report-tests.py --junit reports/windows.xml --output reports/windows.json @extra
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -110,7 +112,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: psflow-windows-x64
-          path: package/
+          path: installer-output/
           if-no-files-found: error
           compression-level: 0
 

@@ -4,11 +4,11 @@
 
 Juega con tu PlayStation 5 desde un PC Windows a través de la red local. PSFlow procesa el vídeo con la GPU del PC. Durante la partida puedes ajustar la imagen o abrir el panel lateral para comprobar cuánto vídeo llega de la consola.
 
-[**Descargar para Windows x64**](https://github.com/lippdev/PSFlow/releases) · [Notas de la beta en inglés](docs/releases/0.1.0-beta.2.md) · [Pruebas en main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Descargar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.2/PSFlow-Setup.exe) · [Notas de la beta en inglés](docs/releases/0.1.0-beta.2.md) · [Pruebas en main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ## Conecta tu PS5
 
-1. En un PC Windows x64 con GPU y controlador compatibles con Direct3D 12, extrae todo el ZIP y abre `psflow.exe`. Si Windows indica que falta una DLL `VCRUNTIME` o `MSVCP`, instala el paquete redistribuible de Visual C++ para x64. [Descarga de Microsoft](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist)
+1. En un PC Windows x64 con GPU y controlador compatibles con Direct3D 12, ejecuta `PSFlow-Setup.exe`. El instalador añade PSFlow al menú Inicio de tu cuenta y abre la aplicación. Si Windows indica que falta una DLL `VCRUNTIME` o `MSVCP`, instala el paquete redistribuible de Visual C++ para x64. [Descarga de Microsoft](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist)
 2. PSFlow se abre en inglés. Selecciona **Settings → Language → Español**. El cambio es inmediato y se conserva al volver a abrir el programa y al probar vídeos locales.
 3. Conecta el PC y el PS5 a la misma red. En la consola, abre **Ajustes → Sistema → Uso a distancia**, activa la función y selecciona **Emparejar dispositivo** para obtener un código temporal. [Guía de PlayStation](https://www.playstation.com/es-es/support/games/remote-play-settings/)
 4. En PSFlow, selecciona **Emparejar consola**. Elige el PS5 que aparece en la red o introduce su dirección IP. Escribe el ID de tu cuenta de PSN y los ocho dígitos que aparecen en el televisor. Selecciona **Conectar** para empezar a jugar. Windows protege el perfil en `%LOCALAPPDATA%\PortalPS5`.
@@ -30,7 +30,7 @@ Para probar el reproductor con un archivo, selecciona **Vista general → Probar
 
 ### Imagen y generación de fotogramas
 
-El ZIP incluye el reproductor, el puente de Uso a distancia, las bibliotecas de vídeo y los shaders. Las funciones que emplean modelos o componentes de los fabricantes requieren una GPU compatible y esos archivos instalados.
+El instalador incluye el reproductor, el puente de Uso a distancia, las bibliotecas de vídeo y los shaders. Las funciones que emplean modelos o componentes de los fabricantes requieren una GPU compatible y esos archivos instalados.
 
 | Función | Dónde se ajusta |
 |---|---|
@@ -43,6 +43,6 @@ En **Ajustes rápidos → Medir la cadencia · 15 s**, PSFlow registra las prese
 
 ## Desarrollo y traducciones
 
-La interfaz usa Rust y GPUI. El puente C++ conecta el reproductor con D3D12, Chiaki, FFmpeg y SDL. Las pruebas se ejecutan en cada cambio de `develop` y `main`. Cuando pasan en `main`, el flujo de publicación sube el ZIP probado y su suma SHA-256. [Compilación y pruebas](README.md#development) · [Proponer otro idioma](https://github.com/lippdev/PSFlow/issues/19)
+La interfaz usa Rust y GPUI. El puente C++ conecta el reproductor con D3D12, Chiaki, FFmpeg y SDL. Las pruebas se ejecutan en cada cambio de `develop` y `main`. Cuando pasan en `main`, el flujo de publicación sube el instalador probado y su suma SHA-256. [Compilación y pruebas](README.md#development) · [Proponer otro idioma](https://github.com/lippdev/PSFlow/issues/19)
 
 PSFlow deriva de **Veyra-NRVideo**, de Likely7 y colaboradores. Chiaki proporciona el protocolo de Uso a distancia. El código de PSFlow se publica bajo la GPLv3. Los componentes conservan sus licencias. [Créditos y fuentes](docs/provenance.md) · [Licencia](LICENSE)

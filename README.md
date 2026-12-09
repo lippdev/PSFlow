@@ -4,13 +4,13 @@
 
 Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses your GPU to process the video. Open the player sidebar during a game to adjust the image or check how much video is arriving from the console.
 
-[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases) · [Beta release notes](docs/releases/0.1.0-beta.2.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.2/PSFlow-Setup.exe) · [Beta release notes](docs/releases/0.1.0-beta.2.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![PSFlow overview with PS5 pairing and video settings](docs/images/overview.png)
 
 ## Connect your PS5
 
-1. On a Windows x64 PC with a Direct3D 12 GPU and driver, extract the entire beta ZIP and open `psflow.exe`. If Windows reports a missing `VCRUNTIME` or `MSVCP` DLL, install the x64 Visual C++ Redistributable. [Microsoft download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+1. On a Windows x64 PC with a Direct3D 12 GPU and driver, run `PSFlow-Setup.exe`. It installs PSFlow for your Windows account, adds it to Start and opens the launcher. If Windows reports a missing `VCRUNTIME` or `MSVCP` DLL, install the x64 Visual C++ Redistributable. [Microsoft download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 2. Connect the PC and PS5 to the same network. On PS5, open **Settings → System → Remote Play**, enable Remote Play and choose **Pair Device** to see the temporary code. [PlayStation guide](https://www.playstation.com/en-us/support/games/remote-play-settings/)
 3. In PSFlow, select **Pair console**. Pick the discovered PS5 or enter its IP address, then enter your PSN account ID and the eight digits shown on the TV. Select **Connect** to start playing. Windows protects the saved profile in `%LOCALAPPDATA%\PortalPS5`.
 
@@ -33,7 +33,7 @@ In the sidebar, **Tab** moves between controls and **Page Up/Down** scrolls. **E
 
 ### Image processing and frame generation
 
-The Windows ZIP includes the player, Remote Play bridge, media libraries and shaders. Features that use vendor models or runtimes require a compatible GPU and those components installed locally.
+The Windows installer includes the player, Remote Play bridge, media libraries and shaders. Features that use vendor models or runtimes require a compatible GPU and those components installed locally.
 
 | Feature | Where to find it |
 |---|---|
@@ -68,10 +68,10 @@ To bundle models and runtimes you have locally, run `./package.ps1 -NativeBuild 
 
 ### Tests and releases
 
-- CI runs on pushes and pull requests to both `develop` and `main`. Linux tests the receiver with controlled inputs. Windows runs the Rust and native suites, builds the release and verifies the executable and bridge in the ZIP.
+- CI runs on pushes and pull requests to both `develop` and `main`. Linux tests the receiver with controlled inputs. Windows runs the Rust and native suites, builds the release and installs the setup executable, checks the player and bridge, repeats the installation and tests uninstallation.
 - Each run records JSON, JUnit and logs by commit. The GitHub summary includes test counts, failures, duration and download size. A synthetic 1440p capture checks the measurement calculations. GPU performance and PS5 behavior require hardware tests. [CI runs and artifacts](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml)
 - Branch from `develop` into `feature/<name>` and open a PR back to `develop`. For a release, prepare `release/<version>` from `develop`, update `Cargo.toml`, `Cargo.lock` and `docs/releases/<version>.md`, merge into `develop`, then open **develop → main**. Start urgent fixes on `hotfix/<name>` and merge into both branches. Use Conventional Commits.
-- After the merge, CI tests the commit on `main`. A passing build publishes the tag, release notes, tested ZIP and `SHA256SUMS.txt`. A suffix such as `-beta.2` creates a prerelease. Publishing the same version again preserves the existing download. [Release workflow](.github/workflows/release.yml)
+- After the merge, CI tests the commit on `main`. A passing build publishes the tag, release notes, tested installer and `SHA256SUMS.txt`. A suffix such as `-beta.2` creates a prerelease. Publishing the same version again preserves the existing download. [Release workflow](.github/workflows/release.yml)
 
 ## Credits
 
