@@ -4,7 +4,7 @@
 
 Juega con tu PlayStation 5 desde un PC Windows a través de la red local. PSFlow procesa el vídeo con la GPU del PC. Durante la partida puedes ajustar la imagen o abrir el panel lateral para comprobar cuánto vídeo llega de la consola.
 
-[**Descargar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.2/PSFlow-Setup.exe) · [Notas de la beta en inglés](docs/releases/0.1.0-beta.2.md) · [Pruebas en main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Descargar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.3/PSFlow-Setup.exe) · [Notas de la versión en inglés](docs/releases/0.1.0-beta.3.md) · [Pruebas en main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ## Conecta tu PS5
 

@@ -4,7 +4,7 @@
 
 Jogue o seu PlayStation 5 no PC por Remote Play. O PSFlow recebe o vídeo pela rede local e usa a GPU do Windows para processar a imagem. Durante a partida, você pode ajustar a super-resolução e acompanhar quanto vídeo está chegando do console.
 
-[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.2/PSFlow-Setup.exe) · [Notas da beta](docs/releases/0.1.0-beta.2.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.3/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.3.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![Tela inicial do PSFlow com o vínculo do PlayStation 5 e os controles de qualidade da imagem](docs/images/visao-geral.png)
 
@@ -77,7 +77,7 @@ Para montar uma instalação local com os modelos e runtimes que você já possu
 - PRs para `develop` e `main` e pushes nas duas branches executam a CI. Linux testa o receptor com dados controlados. Windows executa os testes Rust e nativos, compila em modo release e verifica a instalação, a atualização, o executável instalado e a desinstalação.
 - Cada execução guarda os resultados por commit em JSON, JUnit e logs. O resumo no GitHub mostra contagens, falhas, duração e tamanho do pacote. A suíte de medição usa uma captura sintética de 1440p para verificar os cálculos. Desempenho de GPU e comportamento no PS5 são medidos em hardware. [Execuções e artefatos da CI](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml)
 - Abra `feature/<nome>` a partir de `develop` e envie um PR de volta. Para lançar, prepare `release/<versão>` a partir de `develop`, atualize `Cargo.toml`, `Cargo.lock` e `docs/releases/<versão>.md`, integre a preparação em `develop` e abra o PR **develop → main**. Correções urgentes partem de `hotfix/<nome>` e voltam para ambas as branches.
-- Após o merge, a CI testa o commit de `main`. Quando passa, o workflow publica a tag, as notas, o instalador testado e `SHA256SUMS.txt`. Sufixos como `-beta.1` geram uma pré-release. Um novo push com a mesma versão mantém o download existente. Os commits seguem Conventional Commits. [Workflow de publicação](.github/workflows/release.yml)
+- Após o merge, a CI testa o commit de `main` e publica a tag, as notas, o instalador testado e `SHA256SUMS.txt`. Por padrão, tags beta geram pré-releases. Para publicar uma beta como **Latest** e oferecer a quem a instalar as próximas versões regulares, inclua a versão na [lista de releases regulares](docs/releases/regular-versions.txt). Repetir a publicação preserva o download existente. Os commits seguem Conventional Commits. [Workflow de publicação](.github/workflows/release.yml)
 
 ## Créditos
 

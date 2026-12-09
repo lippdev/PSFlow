@@ -59,6 +59,15 @@ def verify_installer(folder):
     return setup, sums
 
 
+def publication_flags(version):
+    regular = Path(__file__).resolve().parents[2] / "docs/releases/regular-versions.txt"
+    if version in regular.read_text(encoding="utf-8").splitlines():
+        return ["--prerelease=false", "--latest"]
+    if "-" in version.partition("+")[0]:
+        return ["--prerelease"]
+    return ["--prerelease=false"]
+
+
 def publish(folder):
     with open("Cargo.toml", "rb") as manifest:
         version = tomllib.load(manifest)["package"]["version"]
@@ -82,9 +91,8 @@ def publish(folder):
         raise ValueError(f"{tag} belongs to another revision")
     gh = ["gh", "release"]
     if not release:
-        flags = ["--prerelease"] if "-" in version else []
         subprocess.run([*gh, "create", tag, "--repo", repo, "--draft", "--target", sha, "--notes-file", notes,
-                        "--title", f"PSFlow {version}", *flags], check=True)
+                        "--title", f"PSFlow {version}"], check=True)
     subprocess.run([*gh, "upload", tag, archive, sums, "--clobber", "--repo", repo], check=True)
     draft = release_by_tag(repo, tag)
     uploaded = {a["name"]: a for a in draft["assets"]} if draft else {}
@@ -92,7 +100,7 @@ def publish(folder):
         asset = uploaded.get(file.name, {})
         if asset.get("state") != "uploaded" or asset.get("size") != file.stat().st_size:
             raise ValueError(f"Incomplete upload: {file.name}")
-    subprocess.run([*gh, "edit", tag, "--draft=false", "--repo", repo], check=True)
+    subprocess.run([*gh, "edit", tag, "--draft=false", *publication_flags(version), "--repo", repo], check=True)
     print(f"https://github.com/{repo}/releases/tag/{tag}")
 
 
