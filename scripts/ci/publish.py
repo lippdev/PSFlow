@@ -27,18 +27,45 @@ def release_by_tag(repo, tag):
         page += 1
 
 
+def verify_checksum(asset):
+    sums = asset.with_name("SHA256SUMS.txt")
+    with asset.open("rb") as data:
+        digest = hashlib.file_digest(data, "sha256").hexdigest()
+    if sums.read_text(encoding="ascii").splitlines() != [f"{digest}  {asset.name}"]:
+        raise ValueError("SHA256SUMS does not match the release artifact")
+    return sums
+
+
 def verify_assets(folder, version):
     archive = folder / f"PSFlow-{version}-windows-x64.zip"
-    sums = folder / "SHA256SUMS.txt"
-    with archive.open("rb") as data:
-        digest = hashlib.file_digest(data, "sha256").hexdigest()
-    if sums.read_text(encoding="ascii").splitlines() != [f"{digest}  {archive.name}"]:
-        raise ValueError("SHA256SUMS does not match the release artifact")
+    sums = verify_checksum(archive)
     with ZipFile(archive) as bundle:
         required = {"psflow.exe", "portal_media.dll", "shaders/PresentBlit_vs.dxil", "shaders/PresentBlit_ps.dxil"}
         if bundle.testzip() or not required <= set(bundle.namelist()):
             raise ValueError("Incomplete Windows package")
     return archive, sums
+
+
+def verify_installer(folder):
+    setup = folder / "PSFlow-Setup.exe"
+    sums = verify_checksum(setup)
+    with setup.open("rb") as binary:
+        header = binary.read(64)
+        if len(header) != 64 or not header.startswith(b"MZ"):
+            raise ValueError("Invalid Windows installer")
+        binary.seek(int.from_bytes(header[60:64], "little"))
+        if binary.read(4) != b"PE\0\0":
+            raise ValueError("Invalid Windows installer")
+    return setup, sums
+
+
+def publication_flags(version):
+    regular = Path(__file__).resolve().parents[2] / "docs/releases/regular-versions.txt"
+    if version in regular.read_text(encoding="utf-8").splitlines():
+        return ["--prerelease=false", "--latest"]
+    if "-" in version.partition("+")[0]:
+        return ["--prerelease"]
+    return ["--prerelease=false"]
 
 
 def publish(folder):
@@ -48,7 +75,7 @@ def publish(folder):
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
     if os.environ["GITHUB_REF"] != "refs/heads/main":
         raise ValueError("Release publication requires main")
-    archive, sums = verify_assets(folder, version)
+    archive, sums = verify_installer(folder)
     notes = Path("docs/releases") / f"{version}.md"
     release = release_by_tag(repo, tag)
     target = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
@@ -64,9 +91,8 @@ def publish(folder):
         raise ValueError(f"{tag} belongs to another revision")
     gh = ["gh", "release"]
     if not release:
-        flags = ["--prerelease"] if "-" in version else []
         subprocess.run([*gh, "create", tag, "--repo", repo, "--draft", "--target", sha, "--notes-file", notes,
-                        "--title", f"PSFlow {version}", *flags], check=True)
+                        "--title", f"PSFlow {version}"], check=True)
     subprocess.run([*gh, "upload", tag, archive, sums, "--clobber", "--repo", repo], check=True)
     draft = release_by_tag(repo, tag)
     uploaded = {a["name"]: a for a in draft["assets"]} if draft else {}
@@ -74,7 +100,7 @@ def publish(folder):
         asset = uploaded.get(file.name, {})
         if asset.get("state") != "uploaded" or asset.get("size") != file.stat().st_size:
             raise ValueError(f"Incomplete upload: {file.name}")
-    subprocess.run([*gh, "edit", tag, "--draft=false", "--repo", repo], check=True)
+    subprocess.run([*gh, "edit", tag, "--draft=false", *publication_flags(version), "--repo", repo], check=True)
     print(f"https://github.com/{repo}/releases/tag/{tag}")
 
 

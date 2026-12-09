@@ -2974,6 +2974,27 @@ impl Portal {
             Action::Page(Page::About),
             cx,
         ));
+        let updates = Self::setting_row(tr("Software updates"), self.update_setting_detail()).when(
+            self.launcher_can_update(cx),
+            |row| {
+                row.child(Self::button(
+                    36_030,
+                    self.update_setting_button(),
+                    Action::Update(updates::Command::Open),
+                    cx,
+                ))
+            },
+        );
+        let feedback = Self::setting_row(
+            tr("Feedback"),
+            tr("Review and submit an issue on GitHub with your app version included."),
+        )
+        .child(Self::button(
+            36_031,
+            tr("Give feedback on GitHub"),
+            Action::GithubFeedback,
+            cx,
+        ));
         let consoles_lead = Self::flow_lead(
             tr("Consoles on the network"),
             tr("Select a PlayStation 5 on your local network to pair it."),
@@ -3033,6 +3054,8 @@ impl Portal {
                     .child(language)
                     .child(console)
                     .child(reset)
+                    .child(updates)
+                    .child(feedback)
                     .child(about),
                 split,
                 true,
