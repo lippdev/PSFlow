@@ -18,6 +18,10 @@ PSFlow opens in English. Under **Settings → Language**, select **Português (B
 
 To try the player with a file, select **Overview → Test local video** or run `psflow.exe --test-video "C:/videos/test.mp4"`. This mode keeps its own video settings and logs. [Local playback guide](docs/local-playback.md)
 
+## Updates
+
+When a new version is available, the launcher shows a notification. Select **View update → Download update** to download it inside PSFlow. Choose **Install and restart** when you are ready. PSFlow verifies the installer, reopens after installation and keeps your pairing and settings. You can also check under **Settings → Software updates**.
+
 ## During a game
 
 | Control | What it does |

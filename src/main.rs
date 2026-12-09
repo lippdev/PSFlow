@@ -3,6 +3,7 @@ mod cadence;
 mod chrome;
 mod connection_wave;
 mod discovery;
+mod distribution;
 mod i18n;
 mod next_boost_fg;
 mod pairing;
@@ -11,6 +12,7 @@ mod preferences;
 mod quality;
 mod setup;
 mod typography;
+mod updates;
 
 use i18n::{msg, tr};
 use typography::TrackedText;
@@ -132,6 +134,7 @@ enum Action {
     AskUnlink,
     Confirm,
     Cancel,
+    Update(updates::Command),
 }
 
 #[derive(Clone, Copy)]
@@ -141,6 +144,7 @@ enum Confirmation {
 }
 
 struct Portal {
+    updates: updates::Updates,
     connection_wave: Entity<connection_wave::ConnectionWave>,
     next_boost_fg: next_boost_fg::NextBoostFg,
     media: Rc<Media>,
@@ -569,6 +573,7 @@ impl Portal {
         })
         .detach();
         let mut portal = Self {
+            updates: Default::default(),
             connection_wave: cx.new(|_| connection_wave::ConnectionWave::new()),
             next_boost_fg: Default::default(),
             media: Rc::new(media),
@@ -647,6 +652,7 @@ impl Portal {
         };
         if preview.is_none() {
             portal.scan(cx);
+            portal.start_update_checks(cx);
         }
         portal
     }
@@ -732,6 +738,13 @@ impl Portal {
         if self.confirmation.is_some() && !matches!(action, Action::Confirm | Action::Cancel) {
             return;
         }
+        if let Action::Update(command) = action {
+            self.update_action(command, w, cx);
+            return;
+        }
+        if self.updates.dialog {
+            return;
+        }
         self.notice.clear();
         self.pip_notice = false;
         let file: Vec<u16> = self
@@ -761,7 +774,7 @@ impl Portal {
             action
         };
         match action {
-            Action::ToggleFg | Action::ChooseSetting(..) => unreachable!(),
+            Action::ToggleFg | Action::ChooseSetting(..) | Action::Update(_) => unreachable!(),
             Action::Language(index) => match i18n::select(&self.language_file, index) {
                 Ok(()) => {
                     self.feedback = None;
@@ -1327,7 +1340,7 @@ impl Portal {
     }
 
     fn modal_open(&self) -> bool {
-        self.confirmation.is_some() || self.page.is_dialog()
+        self.updates.dialog || self.confirmation.is_some() || self.page.is_dialog()
     }
 
     fn can_pause(&self) -> bool {
@@ -1364,7 +1377,7 @@ impl Portal {
     }
 
     fn focus_dialog(&self, window: &mut Window) {
-        if self.confirmation.is_some() {
+        if self.updates.dialog || self.confirmation.is_some() {
             self.cancel_focus.focus(window);
             return;
         }
@@ -1566,6 +1579,13 @@ impl Portal {
             cx.stop_propagation();
             return;
         }
+        if self.updates.dialog {
+            if k.key == "escape" {
+                self.update_action(updates::Command::Hide, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.confirmation.is_some() {
             if k.key == "escape" {
                 self.act(Action::Cancel, window, cx);
@@ -1692,6 +1712,7 @@ impl Portal {
             | Action::Login
             | Action::Pair
             | Action::ContinuePair
+            | Action::Update(updates::Command::Download | updates::Command::Install)
             | Action::Page(Page::Pair | Page::Stream) => (ACCENT, ACCENT_HOVER),
             Action::Page(Page::Session | Page::Quality) | Action::Scan => (PANEL, BUTTON),
             _ => (BUTTON, BUTTON_HOVER),
@@ -1747,6 +1768,9 @@ impl Portal {
             }))
     }
     fn dialog(&self, cx: &Context<Self>) -> AnyElement {
+        if self.updates.dialog {
+            return self.update_dialog(cx);
+        }
         if let Some(confirmation) = self.confirmation {
             let (title, detail, confirm) = match confirmation {
                 Confirmation::Reset(ResetScope::Filters) => (
@@ -2417,6 +2441,9 @@ impl Render for Portal {
                     .filter(|_| !dialog && self.presentation.shows_video(self.status)),
                 |root, rect| root.child(self.pip_card(rect, cx)),
             )
+            .when(!dialog && self.show_update_toast(cx), |root| {
+                root.child(self.update_toast(cx))
+            })
             .when(dialog, |root| root.child(self.dialog(cx)));
         if self.chrome.pending() {
             window.on_next_frame(|window, _| window.refresh());

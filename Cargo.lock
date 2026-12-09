@@ -3281,14 +3281,18 @@ dependencies = [
 name = "psflow"
 version = "0.1.0-beta.2"
 dependencies = [
+ "async-channel 2.5.0",
  "base64",
  "embed-resource",
  "gpui",
  "image",
  "raw-window-handle",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+ "zed-reqwest",
 ]
 
 [[package]]
@@ -5718,6 +5722,7 @@ dependencies = [
  "base64",
  "bytes",
  "encoding_rs",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "h2",

@@ -2974,6 +2974,17 @@ impl Portal {
             Action::Page(Page::About),
             cx,
         ));
+        let updates = Self::setting_row(tr("Software updates"), self.update_setting_detail()).when(
+            self.launcher_can_update(cx),
+            |row| {
+                row.child(Self::button(
+                    36_030,
+                    self.update_setting_button(),
+                    Action::Update(updates::Command::Open),
+                    cx,
+                ))
+            },
+        );
         let consoles_lead = Self::flow_lead(
             tr("Consoles on the network"),
             tr("Select a PlayStation 5 on your local network to pair it."),
@@ -3033,6 +3044,7 @@ impl Portal {
                     .child(language)
                     .child(console)
                     .child(reset)
+                    .child(updates)
                     .child(about),
                 split,
                 true,
