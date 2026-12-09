@@ -4,7 +4,7 @@
 
 Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses your GPU to process the video. Open the player sidebar during a game to adjust the image or check how much video is arriving from the console.
 
-[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.2/PSFlow-Setup.exe) · [Beta release notes](docs/releases/0.1.0-beta.2.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.3/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.3.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![PSFlow overview with PS5 pairing and video settings](docs/images/overview.png)
 
@@ -77,7 +77,7 @@ To bundle models and runtimes you have locally, run `./package.ps1 -NativeBuild 
 - CI runs on pushes and pull requests to both `develop` and `main`. Linux tests the receiver with controlled inputs. Windows runs the Rust and native suites, builds the release and installs the setup executable, checks the player and bridge, repeats the installation and tests uninstallation.
 - Each run records JSON, JUnit and logs by commit. The GitHub summary includes test counts, failures, duration and download size. A synthetic 1440p capture checks the measurement calculations. GPU performance and PS5 behavior require hardware tests. [CI runs and artifacts](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml)
 - Branch from `develop` into `feature/<name>` and open a PR back to `develop`. For a release, prepare `release/<version>` from `develop`, update `Cargo.toml`, `Cargo.lock` and `docs/releases/<version>.md`, merge into `develop`, then open **develop → main**. Start urgent fixes on `hotfix/<name>` and merge into both branches. Use Conventional Commits.
-- After the merge, CI tests the commit on `main`. A passing build publishes the tag, release notes, tested installer and `SHA256SUMS.txt`. A suffix such as `-beta.2` creates a prerelease. Publishing the same version again preserves the existing download. [Release workflow](.github/workflows/release.yml)
+- After the merge, CI tests the commit on `main` and publishes the tag, release notes, tested installer and `SHA256SUMS.txt`. Beta tags default to prereleases. To publish a beta as **Latest** and have its users follow regular releases, add its version to the [regular release list](docs/releases/regular-versions.txt). Repeated runs preserve the published download. [Release workflow](.github/workflows/release.yml)
 
 ## Credits
 

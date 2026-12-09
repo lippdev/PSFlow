@@ -3279,7 +3279,7 @@ dependencies = [
 
 [[package]]
 name = "psflow"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "async-channel 2.5.0",
  "base64",

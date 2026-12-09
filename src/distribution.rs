@@ -14,6 +14,7 @@ use std::{
 use tempfile::TempPath;
 
 const SETUP: &str = "PSFlow-Setup.exe";
+const REGULAR_VERSIONS: &str = include_str!("../docs/releases/regular-versions.txt");
 const RELEASES: &str = "https://api.github.com/repos/lippdev/PSFlow/releases";
 const REPO: &str = "https://github.com/lippdev/PSFlow";
 const MAX_INSTALLER: u64 = 512 * 1024 * 1024;
@@ -53,13 +54,15 @@ fn newest(
     current: &Version,
     releases: impl IntoIterator<Item = GithubRelease>,
 ) -> Option<(Version, GithubRelease)> {
+    let current_version = current.to_string();
+    let regular = current.pre.is_empty() || REGULAR_VERSIONS.lines().any(|v| v == current_version);
     releases
         .into_iter()
         .filter_map(|release| {
             let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
             if release.draft
                 || version.cmp_precedence(current) != Ordering::Greater
-                || (current.pre.is_empty() && (release.prerelease || !version.pre.is_empty()))
+                || (regular && release.prerelease)
             {
                 return None;
             }
@@ -293,6 +296,28 @@ mod tests {
         );
         assert_eq!(
             newest(&current, [metadata("v0.1.0", false, false)])
+                .unwrap()
+                .0,
+            Version::new(0, 1, 0)
+        );
+    }
+
+    #[test]
+    fn a_promoted_beta_is_offered_on_the_regular_channel_and_stays_on_it() {
+        let promoted = Version::parse("0.1.0-beta.3").unwrap();
+        let releases = || {
+            [
+                metadata("v0.1.0-beta.4", false, true),
+                metadata("v0.1.0-beta.3", false, false),
+            ]
+        };
+        assert_eq!(
+            newest(&Version::new(0, 0, 9), releases()).unwrap().0,
+            promoted
+        );
+        assert!(newest(&promoted, releases()).is_none());
+        assert_eq!(
+            newest(&promoted, [metadata("v0.1.0", false, false)])
                 .unwrap()
                 .0,
             Version::new(0, 1, 0)
