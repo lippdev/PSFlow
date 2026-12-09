@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Destination = [IO.Path]::GetFullPath($Destination)
-if (Test-Path -LiteralPath $Destination) { throw 'Use uma pasta nova para o motor.' }
+if (Test-Path -LiteralPath $Destination) { throw 'Choose a new directory for the engine.' }
 New-Item -ItemType Directory -Path $Destination | Out-Null
 function Get-VerifiedArchive($Version, $Archive, $Sha256) {
     $fileName = "Veyra-$Version-source.zip"
@@ -14,7 +14,7 @@ function Get-VerifiedArchive($Version, $Archive, $Sha256) {
         Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/Likely7/Veyra-NRVideo/releases/download/v$Version-sources/$fileName" -OutFile $Archive
     }
     if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Sha256) {
-        throw "SHA-256 incorreto: $fileName"
+        throw "SHA-256 mismatch: $fileName"
     }
     (Resolve-Path -LiteralPath $Archive).Path
 }
@@ -27,7 +27,7 @@ $zip = [IO.Compression.ZipFile]::OpenRead($ControllerArchive)
 try {
     foreach ($file in 'src/remoteplay/ControllerInput.cpp', 'include/veyra/remoteplay/ControllerInput.h') {
         $entry = $zip.GetEntry("Veyra-2.2.1-source/$file")
-        if (!$entry) { throw "Arquivo do controle ausente: $file" }
+        if (!$entry) { throw "Missing controller file: $file" }
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $engine $file), $true)
     }
 } finally {
@@ -35,6 +35,6 @@ try {
 }
 foreach ($patch in 'remote-vfg.patch', 'remote-sr.patch', 'remoteplay-portability.patch') {
     git -C $engine apply --whitespace=error (Join-Path $PSScriptRoot $patch)
-    if ($LASTEXITCODE) { throw "Falha ao aplicar $patch ao motor." }
+    if ($LASTEXITCODE) { throw "Could not apply $patch to the engine." }
 }
 $engine
