@@ -119,6 +119,7 @@ impl Session {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum MenuSpec {
     Bitrate,
+    Language,
     Mode {
         field: usize,
     },
@@ -133,6 +134,7 @@ impl MenuSpec {
     pub(super) fn len(self) -> usize {
         match self {
             Self::Bitrate => super::BITRATES.len(),
+            Self::Language => super::i18n::LANGUAGES.len(),
             Self::Mode { .. } => 2,
             Self::Setting { count, .. } => count,
         }

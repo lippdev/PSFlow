@@ -1,21 +1,22 @@
+use crate::i18n::{msg, tr};
+use crate::next_boost_fg::Status;
 pub(super) fn source_label(local_preview: bool, transport: i32) -> &'static str {
     match (local_preview, transport) {
-        (true, _) => "Vídeo local · teste",
-        (false, 2) => "PlayStation 5 · ao vivo",
-        (false, 3) => "PlayStation 5 · pausado pelo motor",
+        (true, _) => tr("Local video · test"),
+        (false, 2) => tr("PlayStation 5 · live"),
+        (false, 3) => tr("PlayStation 5 · paused by engine"),
         _ => "PlayStation 5",
     }
 }
 
-pub(super) fn motion_metric(final_fps: Option<u32>, status: &str) -> Option<String> {
+pub(super) fn motion_metric(final_fps: Option<u32>, status: &Status) -> Option<String> {
     if let Some(fps) = final_fps {
-        return Some(format!("{fps} FPS finais"));
+        return Some(msg!("{fps} final FPS", fps = fps));
     }
-    let fps = status.strip_prefix("Next Boost · ")?.strip_suffix(" FPS")?;
-    let (source, output) = fps.split_once(" → ")?;
-    let source: u32 = source.parse().ok()?;
-    let output: u32 = output.parse().ok()?;
-    Some(format!("{source} → {output} FPS"))
+    match status {
+        Status::Rates { source, output } => Some(format!("{source} → {output} FPS")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -24,40 +25,56 @@ mod tests {
 
     #[test]
     fn local_preview_is_not_labeled_as_a_live_console() {
-        assert_eq!(source_label(true, 2), "Vídeo local · teste");
-        assert_eq!(source_label(false, 2), "PlayStation 5 · ao vivo");
+        assert_eq!(source_label(true, 2), "Local video · test");
+        assert_eq!(source_label(false, 2), "PlayStation 5 · live");
         assert_eq!(source_label(false, 1), "PlayStation 5");
     }
 
     #[test]
     fn fps_are_conditional_on_the_next_boost_output() {
-        assert_eq!(motion_metric(None, ""), None);
-        assert_eq!(motion_metric(None, "Next Boost · aguardando quadros"), None);
+        assert_eq!(motion_metric(None, &Status::Idle), None);
+        assert_eq!(motion_metric(None, &Status::WaitingForFrames), None);
+        assert_eq!(motion_metric(None, &Status::Stopped), None);
         assert_eq!(
-            motion_metric(None, "Falha no Next Boost · sem runtime"),
-            None
-        );
-        assert_eq!(
-            motion_metric(None, "Next Boost · 48 → 96 FPS").as_deref(),
+            motion_metric(
+                None,
+                &Status::Rates {
+                    source: 48,
+                    output: 96
+                }
+            )
+            .as_deref(),
             Some("48 → 96 FPS"),
         );
         assert_eq!(
-            motion_metric(Some(115), "Next Boost · 58 → 115 FPS").as_deref(),
-            Some("115 FPS finais"),
+            motion_metric(
+                Some(115),
+                &Status::Rates {
+                    source: 58,
+                    output: 115
+                }
+            )
+            .as_deref(),
+            Some("115 final FPS"),
         );
     }
 
     #[test]
-    fn receiver_rates_and_session_totals_are_readable_in_portuguese() {
-        assert_eq!(mbps(0), "0,0");
-        assert_eq!(mbps(8), "< 0,1");
-        assert_eq!(mbps(50_000), "0,1");
-        assert_eq!(mbps(2_268_700), "2,3");
-        assert_eq!(mbps(99_999_992), "100,0");
-        assert_eq!(frame_count(0), "0");
-        assert_eq!(frame_count(999), "999");
-        assert_eq!(frame_count(1299), "1.299");
-        assert_eq!(frame_count(u64::MAX), "18.446.744.073.709.551.615");
+    fn receiver_rates_and_session_totals_follow_the_language() {
+        for (decimal, group) in [('.', ','), (',', '.')] {
+            assert_eq!(mbps(0, decimal), format!("0{decimal}0"));
+            assert_eq!(mbps(8, decimal), format!("< 0{decimal}1"));
+            assert_eq!(mbps(50_000, decimal), format!("0{decimal}1"));
+            assert_eq!(mbps(2_268_700, decimal), format!("2{decimal}3"));
+            assert_eq!(mbps(99_999_992, decimal), format!("100{decimal}0"));
+            assert_eq!(frame_count(0, group), "0");
+            assert_eq!(frame_count(999, group), "999");
+            assert_eq!(frame_count(1299, group), format!("1{group}299"));
+            assert_eq!(
+                frame_count(u64::MAX, group),
+                ["18", "446", "744", "073", "709", "551", "615"].join(&group.to_string())
+            );
+        }
     }
 
     #[test]
@@ -105,6 +122,17 @@ unsafe extern "system" {
     fn IsWindowVisible(window: isize) -> i32;
     fn SetActiveWindow(window: isize) -> isize;
     fn SetFocus(window: isize) -> isize;
+    fn SetWindowTextW(window: isize, title: *const u16) -> i32;
+}
+
+pub(super) fn update_panel_title(window: isize) {
+    if window != 0 {
+        let title: Vec<_> = tr("PSFlow - Quick settings")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        unsafe { SetWindowTextW(window, title.as_ptr()) };
+    }
 }
 
 pub(super) fn panel_is_active(panel: isize) -> bool {
@@ -151,18 +179,18 @@ pub(super) struct ReceptionStats {
 const _: () = assert!(std::mem::size_of::<ReceptionStats>() == 32);
 pub(super) type ReadReception = unsafe extern "C" fn(*mut c_void, *mut ReceptionStats) -> bool;
 
-pub(super) fn mbps(bps: u64) -> String {
+pub(super) fn mbps(bps: u64, decimal: char) -> String {
     if (1..50_000).contains(&bps) {
-        return "< 0,1".into();
+        return format!("< 0{decimal}1");
     }
     let tenths = bps / 100_000 + u64::from(bps % 100_000 >= 50_000);
-    format!("{},{}", tenths / 10, tenths % 10)
+    format!("{}{decimal}{}", tenths / 10, tenths % 10)
 }
 
-pub(super) fn frame_count(frames: u64) -> String {
+pub(super) fn frame_count(frames: u64, group: char) -> String {
     let mut digits = frames.to_string();
     for i in (1..=digits.len().saturating_sub(3)).rev().step_by(3) {
-        digits.insert(i, '.');
+        digits.insert(i, group);
     }
     digits
 }

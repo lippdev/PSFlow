@@ -117,6 +117,140 @@ fn brand_mark(side: f32) -> Img {
     .object_fit(ObjectFit::Contain)
 }
 
+fn field_options(
+    field: &quality::Field,
+    quick: bool,
+    backend: u32,
+    aa_method: u32,
+) -> (&'static str, &'static [&'static str]) {
+    let external = backend >= next_boost_fg::FIRST_EXTERNAL;
+    let (label, options): (&str, &[&str]) = match field.path {
+        "frameGenerationBackend" if external => (
+            "Generator",
+            &["Next Boost FG", "NVIDIA DLSS MFG", "Intel XeSS MFG"],
+        ),
+        "frameGenerationBackend" => (
+            "Generator",
+            &[
+                "NVIDIA DLSS FG",
+                "Intel XeSS FG",
+                "AMD FSR 3.1",
+                "AMD FSR 4 ML",
+                "NVIDIA VFG (internal)",
+                "ANR FG",
+                "AMD FRC",
+                "RIFE",
+            ],
+        ),
+        "nrRuntime" => (
+            "DLSS 5 DLL",
+            &["Optimized · RTX 20, 30 and 40", "Original package · RTX 50"],
+        ),
+        "finalFpsOnly" => (
+            if quick {
+                "FPS counter"
+            } else {
+                "Frame rate counter"
+            },
+            if quick {
+                &["Source → output", "Output only"]
+            } else {
+                &["Source / generated output", "Final FPS only"]
+            },
+        ),
+        "fgMotion" | "nrMotion" | "srMotion" => {
+            ("Motion source", &["No motion", "Optical flow", "Automatic"])
+        }
+        "vfgQuality" => (
+            "VFG quality",
+            &[
+                "Low",
+                "Medium",
+                "High",
+                "High + medium",
+                "High + low",
+                "Medium + low",
+            ],
+        ),
+        "multiplier" => (
+            "Multiplier",
+            &["Off", "2×", "3×", "4×", "5×", "6×", "7×", "8×"]
+                [..quality::fg_limit(backend) as usize],
+        ),
+        "antiAlias.quality" if aa_method == 0 => ("AA quality", &["Medium", "High", "Ultra"]),
+        "antiAlias.quality" => ("AA quality", &["Low", "Medium", "High", "Ultra"]),
+        "nrReuse" => (
+            "Frame reuse",
+            &[
+                "Disabled",
+                "Auto",
+                "Every 2 frames",
+                "Every 3 frames",
+                "Every 4 frames",
+            ],
+        ),
+        "srTarget" | "dualSrTarget" => (
+            if field.path == "srTarget" {
+                "Output resolution"
+            } else {
+                "Second pass output"
+            },
+            &["1440p · QHD", "4K", "8K", "5K", "6K", "7K"],
+        ),
+        "srOutput" => (
+            "Output after SR",
+            &[
+                "Keep target",
+                "Original resolution",
+                "1440p",
+                "4K",
+                "5K",
+                "6K",
+                "7K",
+            ],
+        ),
+        "srPrescale" => (
+            "Prescaling",
+            &["Disabled", "720p", "900p", "1080p", "1440p"],
+        ),
+        "videoSrQuality" | "dualSrQuality" => (
+            "Algorithm",
+            &[
+                "DLSS",
+                "RTX · Low",
+                "RTX · Medium",
+                "RTX · High",
+                "RTX · Ultra",
+                "FSR",
+            ],
+        ),
+        _ if field.path.ends_with(".sizePolicy") => (
+            "Processing resolution",
+            &["1080p · default", "Native", "480p", "720p", "900p", "1440p"],
+        ),
+        "lowLatency" => ("Processing order", &["After upscaling", "Before upscaling"]),
+        "antiAlias.method" => ("Method", &["FXAA", "SMAA", "MLAA", "DLAA"]),
+        "antiAlias.temporal" => ("Temporal accumulation", &["Disabled", "T2x", "4x"]),
+        "nrLayerCount" => ("DLSS NR layers", &[]),
+        "nrHoldStrength" => ("Stabilization", &[]),
+        _ => (field.label, &[]),
+    };
+    let label = if quick {
+        match field.path {
+            "nr" => "DLSS 5",
+            "sr" => "Super resolution",
+            "multiplier" => "Multiplier",
+            "antiAlias.enabled" => "Smooth edges",
+            "antiAlias.method" => "Filter",
+            "videoHdr.enabled" => "Video HDR",
+            _ => label,
+        }
+    } else {
+        label
+    };
+    (label, options)
+}
+
 impl Portal {
     pub(super) fn page_header(
         &self,
@@ -190,7 +324,7 @@ impl Portal {
                             TEXT
                         }))
                         .child(if self.quality_query.is_empty() {
-                            "Filtrar ajustes…".into()
+                            tr("Search settings…").into()
                         } else {
                             self.quality_query.clone()
                         }),
@@ -203,7 +337,7 @@ impl Portal {
                         .gap_2()
                         .text_size(px(14.5))
                         .child(icon("RotateCcw.svg", TEXT))
-                        .child("Restaurar padrões"),
+                        .child(tr("Restore defaults")),
                 )
             });
         let heading_row = div()
@@ -235,53 +369,58 @@ impl Portal {
         if fg
             && self.setting_value("frameGenerationBackend") as u32 >= next_boost_fg::FIRST_EXTERNAL
         {
-            let label = if !self.next_boost_fg.status.is_empty() {
-                self.next_boost_fg.status.as_str()
+            let label = if self.next_boost_fg.status != next_boost_fg::Status::Idle {
+                self.next_boost_fg.status.label()
             } else if self.setting_value("multiplier") <= 1. {
-                "Next Boost desligado"
+                tr("Next Boost is off").into()
             } else {
-                "Next Boost preparado · abra a transmissão"
+                tr("Next Boost is ready · start a stream").into()
             };
-            return div()
-                .text_sm()
-                .text_color(rgb(MUTED))
-                .child(label.to_owned());
+            return div().text_sm().text_color(rgb(MUTED)).child(label);
         }
         let multiplier = self.effect_status & 15;
         let requested = self.setting_value("multiplier") as i32;
         let vfg = fg && self.setting_value("frameGenerationBackend") == 4.;
         let nr_active = self.effect_status & 16 != 0;
         let status = if self.effect_status & 32 != 0 {
-            "Aplicando configuração…".into()
+            tr("Applying settings…").into()
         } else if fg && requested > 1 && multiplier != requested {
-            format!(
-                "Solicitado {requested}× · aplicado {}×. Consulte o log para detalhes.",
-                multiplier.max(1)
+            msg!(
+                "Requested {requested}× · applied {actual}×. See the log for details.",
+                requested = requested,
+                actual = multiplier.max(1)
             )
         } else if vfg && multiplier > 1 {
             if self.effect_status & (1 << 15) == 0 {
                 if self.effect_status & 64 != 0 {
-                    "NVIDIA VFG interno não confirmado · consulte o log".into()
+                    tr("Internal NVIDIA VFG is unconfirmed · see the log").into()
                 } else {
-                    format!("NVIDIA VFG interno · {multiplier}× · aguardando quadros gerados")
+                    msg!(
+                        "Internal NVIDIA VFG · {multiplier}× · waiting for generated frames",
+                        multiplier = multiplier
+                    )
                 }
             } else {
                 let protection = match (self.effect_status >> 16) & 15 {
-                    15 => "proteção do HUD ativa",
-                    1..=14 => "proteção do HUD parcial",
-                    0 if self.setting_value("hudLock") != 0. => "proteção do HUD indisponível",
-                    _ => "proteção do HUD desligada",
+                    15 => tr("HUD protection on"),
+                    1..=14 => tr("partial HUD protection"),
+                    0 if self.setting_value("hudLock") != 0. => tr("HUD protection unavailable"),
+                    _ => tr("HUD protection off"),
                 };
-                format!("NVIDIA VFG interno · {multiplier}× aplicado · {protection}")
+                msg!(
+                    "Internal NVIDIA VFG · {multiplier}× applied · {protection}",
+                    multiplier = multiplier,
+                    protection = protection
+                )
             }
         } else if fg && multiplier > 1 {
-            format!("Ativo · {multiplier}× aplicado")
+            msg!("Active · {multiplier}× applied", multiplier = multiplier)
         } else if !fg && nr_active {
-            "DLSS NR ativo no vídeo".into()
+            tr("DLSS NR active on video").into()
         } else if !fg && self.setting_value("nr") != 0. {
-            "DLSS NR solicitado · aguardando confirmação do motor".into()
+            tr("DLSS NR requested · waiting for the engine").into()
         } else {
-            "Desligado na transmissão".into()
+            tr("Off for this stream").into()
         };
         div().text_sm().text_color(rgb(MUTED)).child(status)
     }
@@ -297,26 +436,27 @@ impl Portal {
         let wanted = self.values[i] as u32;
         let (name, actual) = match field {
             "nr" => ("DLSS 5", (status >> 4 & 1) as u32),
-            "sr" => ("Super-resolução", (status >> 7 & 1) as u32),
+            "sr" => (tr("Super resolution"), (status >> 7 & 1) as u32),
             "srTarget" if status & 128 != 0 => {
-                ("Alvo de super-resolução", (status >> 11 & 7) as u32)
+                (tr("Super resolution target"), (status >> 11 & 7) as u32)
             }
-            "srTarget" => ("Alvo de super-resolução", u32::MAX),
-            "antiAlias.enabled" => ("Antisserrilhamento", (status >> 8 & 1) as u32),
-            "antiAlias.method" => ("Filtro", (status >> 9 & 3) as u32),
+            "srTarget" => (tr("Super resolution target"), u32::MAX),
+            "antiAlias.enabled" => (tr("Anti-aliasing"), (status >> 8 & 1) as u32),
+            "antiAlias.method" => (tr("Filter"), (status >> 9 & 3) as u32),
             "multiplier"
                 if self.setting_value("frameGenerationBackend") as u32
                     >= next_boost_fg::FIRST_EXTERNAL =>
             {
-                if self.next_boost_fg.status.starts_with("Falha")
-                    || self.next_boost_fg.status.contains("encerrou")
-                {
-                    return self.next_boost_fg.status.clone();
+                if self.next_boost_fg.status.failed() {
+                    return self.next_boost_fg.status.label();
                 }
-                ("Frame Gen", self.next_boost_fg.applied_multiplier.max(1))
+                (
+                    tr("Frame Gen"),
+                    self.next_boost_fg.applied_multiplier.max(1),
+                )
             }
             "multiplier" => (
-                "Frame Gen",
+                tr("Frame Gen"),
                 if status & (1 << 14) != 0 {
                     (status & 15) as u32
                 } else {
@@ -327,24 +467,27 @@ impl Portal {
         };
         if status & 32 == 0 && actual == wanted {
             let value = match field {
-                "multiplier" if wanted > 1 => format!("{wanted}× ativo"),
-                "multiplier" => "desligado".into(),
+                "multiplier" if wanted > 1 => msg!("{wanted}× active", wanted = wanted),
+                "multiplier" => tr("off").into(),
                 "antiAlias.method" => ["FXAA", "SMAA", "MLAA", "DLAA"][wanted as usize].into(),
                 "srTarget" => ["1440p", "4K", "8K", "5K", "6K", "7K"][wanted as usize].into(),
-                _ if wanted == 0 => "desligado".into(),
-                _ => "ativo".into(),
+                _ if wanted == 0 => tr("off").into(),
+                _ => tr("active").into(),
             };
             format!("{name} · {value}")
         } else if elapsed.as_secs() >= 5 {
             if field == "multiplier" {
-                format!("Frame Gen · motor informa {}×", actual.max(1))
+                msg!(
+                    "Frame Gen · engine reports {actual}×",
+                    actual = actual.max(1)
+                )
             } else if status & 64 != 0 {
-                format!("{name} · motor sinalizou uma falha")
+                msg!("{name} · engine reported an error", name = name)
             } else {
-                format!("{name} · sem confirmação do motor")
+                msg!("{name} · awaiting engine confirmation", name = name)
             }
         } else {
-            format!("{name} · aplicando…")
+            msg!("{name} · applying…", name = name)
         }
     }
 
@@ -445,9 +588,9 @@ impl Portal {
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
                         .child(if matches!(self.status, 1..=3) {
-                            "Vale na próxima conexão"
+                            tr("Applies on the next connection")
                         } else {
-                            "Limite de banda"
+                            tr("Bandwidth limit")
                         }),
                 )
             })
@@ -568,7 +711,7 @@ impl Portal {
             .text_size(px(15.))
             .whitespace_nowrap()
             .child(icon("WifiAlert.svg", 0xffcf84).size(px(19.)))
-            .child("Conexão instável")
+            .child(tr("Unstable connection"))
     }
 
     fn player_pill(value: impl Into<SharedString>, color: Option<u32>) -> Div {
@@ -609,28 +752,28 @@ impl Portal {
                     .text_size(px(30.))
                     .font_weight(FontWeight::BOLD)
                     .child(if confirming {
-                        "PS5 conectado"
+                        tr("PS5 connected")
                     } else if session == chrome::Session::Reopening {
-                        "Reconectando ao PS5…"
+                        tr("Reconnecting to PS5…")
                     } else {
-                        "Conectando ao PS5…"
+                        tr("Connecting to PS5…")
                     }),
             )
             .child(
                 div()
                     .text_color(rgb(MUTED))
-                    .child("A imagem aparece assim que o console iniciar a transmissão."),
+                    .child(tr("Video will appear when the console starts streaming.")),
             )
             .when(!confirming, |d| {
-                d.child(Self::button(9100, "Cancelar", Action::Stop, cx))
+                d.child(Self::button(9100, tr("Cancel"), Action::Stop, cx))
             })
     }
 
     fn pause_button(&self, cx: &Context<Self>) -> Stateful<Div> {
         let (label, glyph) = if self.status == 3 {
-            ("Continuar", "Play.svg")
+            (tr("Continue"), "Play.svg")
         } else {
-            ("Pausar", "Pause.svg")
+            (tr("Pause"), "Pause.svg")
         };
         Self::button_base(91_024, Action::TogglePause, cx)
             .gap_2()
@@ -679,14 +822,14 @@ impl Portal {
                                     .flex_col()
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(
                                         if self.local_preview {
-                                            "Vídeo local"
+                                            tr("Local video")
                                         } else {
                                             "PlayStation 5"
                                         },
                                     ))
                                     .child(div().text_sm().text_color(rgb(MUTED)).child(
                                         if self.local_preview {
-                                            "Teste de reprodução"
+                                            tr("Playback test")
                                         } else {
                                             "Remote Play · PS5"
                                         },
@@ -696,9 +839,9 @@ impl Portal {
                     .child(button(
                         91_020,
                         if self.local_preview {
-                            "Encerrar vídeo"
+                            tr("Close video")
                         } else {
-                            "Desconectar"
+                            tr("Disconnect")
                         },
                         "Power.svg",
                         Action::Stop,
@@ -732,7 +875,7 @@ impl Portal {
                             .child(
                                 button(
                                     91_021,
-                                    "Ajustes rápidos · F10",
+                                    tr("Quick settings · F10"),
                                     "Settings2.svg",
                                     Action::OpenQuick,
                                 )
@@ -746,7 +889,7 @@ impl Portal {
                             ))
                             .child(button(
                                 91_023,
-                                "Tela cheia · F11",
+                                tr("Full screen · F11"),
                                 "Maximize.svg",
                                 Action::Fullscreen,
                             )),
@@ -757,12 +900,12 @@ impl Portal {
     fn transmission_panel(&self, cx: &Context<Self>) -> Div {
         let sample = self.reception;
         let (status, color) = match self.status {
-            3 => ("Pausada", MUTED),
-            2 if self.connection_unstable => ("Instável", 0xffcf84),
-            2 if self.reception_reader.is_none() => ("Dados indisponíveis", MUTED),
-            2 if sample.is_some() => ("Estável", 0xa1d5b1),
-            2 => ("Medindo…", MUTED),
-            _ => ("Aguardando vídeo", MUTED),
+            3 => (tr("Paused"), MUTED),
+            2 if self.connection_unstable => (tr("Unstable"), 0xffcf84),
+            2 if self.reception_reader.is_none() => (tr("Data unavailable"), MUTED),
+            2 if sample.is_some() => (tr("Stable"), 0xa1d5b1),
+            2 => (tr("Measuring…"), MUTED),
+            _ => (tr("Waiting for video"), MUTED),
         };
         let label =
             |text: &'static str| div().text_size(px(14.)).text_color(rgb(MUTED)).child(text);
@@ -805,7 +948,7 @@ impl Portal {
                     .items_center()
                     .justify_between()
                     .mb_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Transmissão"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("Stream")))
                     .child(
                         div()
                             .text_size(px(13.))
@@ -813,7 +956,7 @@ impl Portal {
                             .child(status),
                     ),
             )
-            .child(label("Bitrate recebido"))
+            .child(label(tr("Received bitrate")))
             .child(
                 div()
                     .flex()
@@ -829,16 +972,17 @@ impl Portal {
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(30.))
                             .line_height(relative(1.2))
-                            .child(
-                                sample.map_or_else(|| "—".into(), |s| player::mbps(s.received_bps)),
-                            ),
+                            .child(sample.map_or_else(
+                                || "—".into(),
+                                |s| player::mbps(s.received_bps, i18n::current().decimal),
+                            )),
                     )
                     .when(sample.is_some(), |d| {
                         d.child(value(Some("Mbps".into())).text_color(rgb(MUTED)))
                     }),
             )
             .child(row(
-                "Limite desta conexão",
+                tr("Current connection limit"),
                 sample.map(|s| format!("{} Mbps", s.limit_kbps / 1000)),
             ))
             .child(
@@ -846,12 +990,12 @@ impl Portal {
                     .flex()
                     .gap(px(18.))
                     .my_2()
-                    .child(fps("Recebido", sample.map(|s| s.received_fps)))
-                    .child(fps("Decodificado", sample.map(|s| s.decoded_fps))),
+                    .child(fps(tr("Received"), sample.map(|s| s.received_fps)))
+                    .child(fps(tr("Decoded"), sample.map(|s| s.decoded_fps))),
             )
             .child(row(
-                "Quadros perdidos nesta conexão",
-                sample.map(|s| player::frame_count(s.lost_frames)),
+                tr("Frames lost this session"),
+                sample.map(|s| player::frame_count(s.lost_frames, i18n::current().group)),
             ))
             .child(
                 div()
@@ -863,7 +1007,7 @@ impl Portal {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(label("Limite na próxima conexão"))
+                    .child(label(tr("Next connection limit")))
                     .child(self.bitrate_control(true, cx)),
             )
     }
@@ -903,10 +1047,10 @@ impl Portal {
         ]
         .into_iter()
         .fold(div().w_full().min_w_0().flex().flex_col(), |body, path| {
-            body.child(self.effect_fields("Ajustes rápidos", |f| f.path == path, cx))
+            body.child(self.effect_fields("Quick settings", |f| f.path == path, cx))
         });
         let frame_gen = self.effect_fields(
-            "Ajustes rápidos",
+            "Quick settings",
             |f| {
                 matches!(
                     f.path,
@@ -973,7 +1117,7 @@ impl Portal {
                             .text_size(px(20.))
                             .line_height(relative(1.12))
                             .font_weight(FontWeight::BOLD)
-                            .child(TrackedText::new("Ajustes rápidos", -0.025)),
+                            .child(TrackedText::new(tr("Quick settings"), -0.025)),
                     )
                     .child(
                         Self::button_base(9115, Action::PinQuick, cx)
@@ -1019,16 +1163,16 @@ impl Portal {
                     .when(!self.local_preview, |d| {
                         d.child(self.transmission_panel(cx))
                     })
-                    .child(card("Frame Generation", frame_gen))
+                    .child(card(tr("Frame Generation"), frame_gen))
                     .when(measured_fps.is_none(), |d| {
                         d.child(self.effect_health(true))
                     })
                     .when(pip_blocked || self.pip_tick.is_none(), |d| {
                         d.child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
                             if pip_blocked {
-                                "PiP indisponível com Next Boost ativo."
+                                tr("Picture-in-picture is unavailable with Next Boost active.")
                             } else {
-                                "PiP requer uma ponte de vídeo compatível."
+                                tr("Picture-in-picture requires a compatible video bridge.")
                             },
                         ))
                     })
@@ -1046,9 +1190,9 @@ impl Portal {
                             .gap_2()
                             .child(icon("PictureInPicture2.svg", TEXT))
                             .child(if self.pip_tick.is_some() {
-                                "Voltar com PiP · F9"
+                                tr("Back with PiP · F9")
                             } else {
-                                "Voltar à visão geral"
+                                tr("Back to overview")
                             })
                             .min_w_0()
                             .min_h(px(30.))
@@ -1059,23 +1203,19 @@ impl Portal {
                     .when(!self.feedback_text.is_empty(), |d| {
                         d.child(div().text_sm().child(self.feedback_text.clone()))
                     })
-                    .when(
-                        !self.notice.is_empty()
-                            && !matches!(self.notice.as_str(), PIP_NEXT_BOOST | PIP_OLD_BRIDGE),
-                        |d| {
-                            d.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(MUTED))
-                                    .child(self.notice.clone()),
-                            )
-                        },
-                    )
-                    .child(card("Imagem", image))
+                    .when(!self.notice.is_empty() && !self.pip_notice, |d| {
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(MUTED))
+                                .child(self.notice.clone()),
+                        )
+                    })
+                    .child(card(tr("Image"), image))
                     .child(self.advanced(
                         44_000,
                         "player-cadence",
-                        "Diagnóstico de cadência",
+                        tr("Frame timing diagnostics"),
                         || {
                             div()
                                 .flex()
@@ -1084,9 +1224,9 @@ impl Portal {
                                 .child(Self::button(
                                     9110,
                                     if self.capturing {
-                                        "Medindo cadência…"
+                                        tr("Measuring frame timing…")
                                     } else {
-                                        "Medir cadência · 15 s"
+                                        tr("Measure frame timing · 15 s")
                                     },
                                     Action::CaptureCadence,
                                     cx,
@@ -1102,7 +1242,7 @@ impl Portal {
                                 .when(self.report.is_some(), |d| {
                                     d.child(Self::button(
                                         9111,
-                                        "Abrir relatório",
+                                        tr("Open report"),
                                         Action::OpenReport,
                                         cx,
                                     ))
@@ -1124,18 +1264,18 @@ impl Portal {
                                     .gap_2()
                                     .child(icon("Maximize.svg", TEXT))
                                     .child(if self.fullscreen {
-                                        "Sair da tela cheia · F11"
+                                        tr("Exit full screen · F11")
                                     } else {
-                                        "Tela cheia · F11"
+                                        tr("Full screen · F11")
                                     }),
                             )
                             .child(
                                 Self::button(
                                     9104,
                                     if self.local_preview {
-                                        "Encerrar vídeo"
+                                        tr("Close video")
                                     } else {
-                                        "Desconectar sessão"
+                                        tr("Disconnect session")
                                     },
                                     Action::Stop,
                                     cx,
@@ -1177,13 +1317,13 @@ impl Portal {
                             .child(player::source_label(self.local_preview, self.status)),
                     )
                     .child(
-                        Self::button(9117, "Expandir", Action::Page(Page::Stream), cx)
+                        Self::button(9117, tr("Expand"), Action::Page(Page::Stream), cx)
                             .min_h(px(30.))
                             .px_2()
                             .text_xs(),
                     )
                     .child(
-                        Self::button(9118, "Encerrar", Action::Stop, cx)
+                        Self::button(9118, tr("End"), Action::Stop, cx)
                             .min_h(px(30.))
                             .px_2()
                             .text_xs(),
@@ -1200,7 +1340,7 @@ impl Portal {
         let mut body = div().flex().flex_col().w_full().min_w_0();
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let aa_method = self.setting_value("antiAlias.method") as u32;
-        let quick = group == "Ajustes rápidos";
+        let quick = group == "Quick settings";
         for (i, field) in self.fields.iter().enumerate().filter(|(_, f)| {
             if quick {
                 match f.path {
@@ -1219,12 +1359,10 @@ impl Portal {
                 }
             } else {
                 match group {
-                    "Redução de ruído" => {
-                        f.group == "Ruído e AA" && !f.path.starts_with("antiAlias.")
+                    "Noise reduction" => {
+                        f.group == "Noise & AA" && !f.path.starts_with("antiAlias.")
                     }
-                    "Antisserrilhamento" => {
-                        f.group == "Ruído e AA" && f.path.starts_with("antiAlias.")
-                    }
+                    "Anti-aliasing" => f.group == "Noise & AA" && f.path.starts_with("antiAlias."),
                     _ => f.group == group,
                 }
             }
@@ -1248,7 +1386,7 @@ impl Portal {
             }
             let external = backend >= next_boost_fg::FIRST_EXTERNAL;
             if field.path == "frameGenerationBackend" {
-                let choices = ["Interno", "Externo · Next Boost"];
+                let choices = [tr("Internal"), tr("External · Next Boost")];
                 let selected = usize::from(external);
                 let mode_row = if quick {
                     div()
@@ -1259,14 +1397,14 @@ impl Portal {
                         .py_1()
                         .border_b_1()
                         .border_color(rgb(BORDER))
-                        .child(Self::row_copy("Modo", "").flex_none())
+                        .child(Self::row_copy(tr("Mode"), "").flex_none())
                 } else {
                     Self::fg_row(
-                        "Modo de geração",
+                        tr("Generation mode"),
                         if external {
-                            "O Next Boost captura o vídeo final do PSFlow."
+                            tr("Next Boost captures the final video from PSFlow.")
                         } else {
-                            "O PSFlow gera os quadros durante o processamento do vídeo."
+                            tr("PSFlow generates frames while processing the video.")
                         },
                     )
                 };
@@ -1294,136 +1432,8 @@ impl Portal {
                     ),
                 );
             }
-            let (label, options): (&str, &[&str]) = match field.path {
-                "frameGenerationBackend" if external => (
-                    "Gerador",
-                    &["Next Boost FG", "NVIDIA DLSS MFG", "Intel XeSS MFG"],
-                ),
-                "frameGenerationBackend" => (
-                    "Gerador",
-                    &[
-                        "NVIDIA DLSS FG",
-                        "Intel XeSS FG",
-                        "AMD FSR 3.1",
-                        "AMD FSR 4 ML",
-                        "NVIDIA VFG (interno)",
-                        "ANR FG",
-                        "AMD FRC",
-                        "RIFE",
-                    ],
-                ),
-                "nrRuntime" => (
-                    "DLL do DLSS 5",
-                    &["Otimizada · RTX 20, 30 e 40", "Original do pacote · RTX 50"],
-                ),
-                "finalFpsOnly" => (
-                    if quick {
-                        "Contador FPS"
-                    } else {
-                        "Contador de FPS"
-                    },
-                    if quick {
-                        &["Real → saída", "Só saída"]
-                    } else {
-                        &["Real / saída com geração", "Somente FPS final"]
-                    },
-                ),
-                "fgMotion" | "nrMotion" | "srMotion" => (
-                    "Fonte de movimento",
-                    &["Sem movimento", "Fluxo óptico", "Automático"],
-                ),
-                "vfgQuality" => (
-                    "Qualidade VFG",
-                    &[
-                        "Baixa",
-                        "Média",
-                        "Alta",
-                        "Alta + média",
-                        "Alta + baixa",
-                        "Média + baixa",
-                    ],
-                ),
-                "multiplier" => (
-                    "Multiplicador",
-                    &["Desligado", "2×", "3×", "4×", "5×", "6×", "7×", "8×"]
-                        [..quality::fg_limit(backend) as usize],
-                ),
-                "antiAlias.quality" if aa_method == 0 => {
-                    ("Qualidade AA", &["Média", "Alta", "Ultra"])
-                }
-                "antiAlias.quality" => ("Qualidade AA", &["Baixa", "Média", "Alta", "Ultra"]),
-                "nrReuse" => (
-                    "Reutilização de quadros",
-                    &[
-                        "Desligada",
-                        "Automática",
-                        "A cada 2 quadros",
-                        "A cada 3 quadros",
-                        "A cada 4 quadros",
-                    ],
-                ),
-                "srTarget" | "dualSrTarget" => (
-                    if field.path == "srTarget" {
-                        "Resolução de saída"
-                    } else {
-                        "Saída da segunda etapa"
-                    },
-                    &["1440p · QHD", "4K", "8K", "5K", "6K", "7K"],
-                ),
-                "srOutput" => (
-                    "Saída após SR",
-                    &[
-                        "Manter alvo",
-                        "Resolução original",
-                        "1440p",
-                        "4K",
-                        "5K",
-                        "6K",
-                        "7K",
-                    ],
-                ),
-                "srPrescale" => (
-                    "Pré-escala",
-                    &["Desligada", "720p", "900p", "1080p", "1440p"],
-                ),
-                "videoSrQuality" | "dualSrQuality" => (
-                    "Algoritmo",
-                    &[
-                        "DLSS",
-                        "RTX · Baixo",
-                        "RTX · Médio",
-                        "RTX · Alto",
-                        "RTX · Ultra",
-                        "FSR",
-                    ],
-                ),
-                _ if field.path.ends_with(".sizePolicy") => (
-                    "Resolução de processamento",
-                    &["1080p · padrão", "Nativa", "480p", "720p", "900p", "1440p"],
-                ),
-                "lowLatency" => (
-                    "Ordem do processamento",
-                    &["Depois do upscaling", "Antes do upscaling"],
-                ),
-                "antiAlias.method" => ("Método", &["FXAA", "SMAA", "MLAA", "DLAA"]),
-                "antiAlias.temporal" => ("Acumulação temporal", &["Desligada", "T2x", "4x"]),
-                "nrLayerCount" => ("Camadas de DLSS NR", &[]),
-                "nrHoldStrength" => ("Estabilização", &[]),
-                _ => (field.label, &[]),
-            };
-            let label = if quick {
-                match field.path {
-                    "nr" => "DLSS 5",
-                    "sr" => "Super-resolução",
-                    "multiplier" => "Multiplicador",
-                    "antiAlias.enabled" => "Suavizar bordas",
-                    "antiAlias.method" => "Filtro",
-                    "videoHdr.enabled" => "HDR de vídeo",
-                    _ => label,
-                }
-            } else {
-                label
-            };
+            let (label, options) = field_options(field, quick, backend, aa_method);
+            let label = tr(label);
             let toggle =
                 options.is_empty() && field.min == 0. && field.max == 1. && field.step == 1.;
             if matches!(field.path, "nextBoostHud" | "nextBoostLowDelay") {
@@ -1438,11 +1448,11 @@ impl Portal {
                 if !quick {
                     let (title, detail) = if hud {
                         (
-                            "Proteção do HUD",
-                            "Preserva os elementos da interface do jogo. Alterar reinicia a captura.",
+                            tr("HUD protection"),
+                            tr("Keeps the game interface visible. Changing this restarts capture."),
                         )
                     } else {
-                        ("Fila de baixa latência", Self::field_hint(field.path))
+                        (tr("Low-latency queue"), Self::field_hint(field.path))
                     };
                     body = body.child(Self::fg_row(title, detail).child(Self::switch(
                         i * 2 + 1,
@@ -1451,7 +1461,7 @@ impl Portal {
                         Some(&self.chrome),
                         cx,
                     )));
-                    if !status.is_empty() && status != "Desligada" {
+                    if !status.is_empty() {
                         body =
                             body.child(div().py_1().text_sm().text_color(rgb(MUTED)).child(status));
                     }
@@ -1465,17 +1475,21 @@ impl Portal {
                     .items_center()
                     .gap_1()
                     .child(Self::row_copy(
-                        if hud { "Proteção do HUD" } else { "Fila" },
+                        if hud {
+                            tr("HUD protection")
+                        } else {
+                            tr("Queue")
+                        },
                         "",
                     ))
                     .child(
                         Self::button(
                             i * 2 + 1,
                             match (hud, on) {
-                                (true, true) => "Ligada",
-                                (true, false) => "Desligada",
-                                (false, true) => "Menor atraso",
-                                (false, false) => "Padrão",
+                                (true, true) => tr("Enabled"),
+                                (true, false) => tr("Disabled"),
+                                (false, true) => tr("Lower latency"),
+                                (false, false) => tr("Default"),
                             },
                             Action::Change(i, if on { -1. } else { 1. }),
                             cx,
@@ -1494,7 +1508,7 @@ impl Portal {
                         .border_b_1()
                         .border_color(rgb(BORDER))
                         .child(row)
-                        .when(!status.is_empty() && (!hud || status != "Desligada"), |d| {
+                        .when(!status.is_empty(), |d| {
                             d.child(
                                 div()
                                     .text_size(px(12.))
@@ -1507,7 +1521,7 @@ impl Portal {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(rgb(MUTED))
-                                    .child("Alterar reinicia a captura."),
+                                    .child(tr("Changing this restarts capture.")),
                             )
                         }),
                 );
@@ -1560,7 +1574,7 @@ impl Portal {
                     .child(
                         div()
                             .min_w_0()
-                            .child(options.get(selected).copied().unwrap_or("Selecionar")),
+                            .child(tr(options.get(selected).copied().unwrap_or("Select"))),
                     )
                     .min_w(px(if quick {
                         0.
@@ -1587,7 +1601,7 @@ impl Portal {
                     trigger,
                     spec,
                     selected,
-                    options.iter().copied(),
+                    options.iter().copied().map(tr),
                     quick,
                     cx,
                 ));
@@ -1692,36 +1706,40 @@ impl Portal {
 
     fn field_hint(path: &str) -> &'static str {
         match path {
-            "srTarget" => "Resolução final exibida na tela após o upscale.",
-            "videoSrQuality" => "DLSS entrega nitidez; RTX e FSR oferecem alternativas leves.",
-            "srMotion" => {
-                "Com DLSS SR em 4K, 6K ou 8K, Automático pode acelerar a estimativa de movimento. Fluxo óptico usa o perfil equilibrado."
+            "srTarget" => tr("Resolution shown on screen after upscaling."),
+            "videoSrQuality" => {
+                tr("DLSS sharpens the image. RTX and FSR offer lighter alternatives.")
             }
-            "videoDenoise.luma" => "Suaviza granulação no brilho preservando contornos e texturas.",
-            "videoDenoise.chroma" => "Remove manchas de cor típicas de compressão de vídeo.",
-            "antiAlias.method" => "SMAA equilibra nitidez e desempenho; DLAA limpa as bordas.",
-            "antiAlias.quality" => "Nível de precisão na detecção de bordas serrilhadas.",
-            "antiAlias.temporal" => {
-                "Combina quadros anteriores para estabilizar serrilhados em movimento."
+            "srMotion" => tr(
+                "With DLSS SR at 4K, 6K or 8K, Automatic can speed up motion estimation. Optical flow uses the balanced profile.",
+            ),
+            "videoDenoise.luma" => {
+                tr("Reduces grain in bright areas while preserving edges and textures.")
             }
-            "lowLatency" => "Aplicar antes do upscaling reduz o custo na GPU mantendo boa nitidez.",
-            "nrLayers[0].sizePolicy" => {
-                "Resolução interna em que o modelo neural processa a imagem."
+            "videoDenoise.chroma" => tr("Removes color blotches caused by video compression."),
+            "antiAlias.method" => {
+                tr("SMAA balances sharpness and performance. DLAA smooths edges.")
             }
+            "antiAlias.quality" => tr("How precisely the filter detects jagged edges."),
+            "antiAlias.temporal" => tr("Combines previous frames to stabilize moving edges."),
+            "lowLatency" => {
+                tr("Processing before upscaling reduces GPU load while preserving detail.")
+            }
+            "nrLayers[0].sizePolicy" => tr("Internal resolution used by the neural model."),
             "nrLayers[0].model.intensity" => {
-                "Força geral da reconstrução neural na camada principal."
+                tr("Strength of neural reconstruction on the primary layer.")
             }
-            "nrLayerCount" => "Empilha múltiplas passagens neurais (1 a 4 camadas).",
-            "nrReuse" => "Reaproveita resultados neurais entre quadros para economizar GPU.",
+            "nrLayerCount" => tr("Runs one to four neural passes in sequence."),
+            "nrReuse" => tr("Reuses neural results between frames to reduce GPU load."),
             "hudLock" => {
-                "No NVIDIA VFG, protege HUD, mira central e legendas do jogo nos quadros gerados."
+                tr("Protects the HUD, crosshair and subtitles in frames generated by NVIDIA VFG.")
             }
-            "nextBoostHud" => {
-                "Protege o HUD do jogo nos quadros gerados pelo Next Boost. Requer um motor compatível."
-            }
-            "nextBoostLowDelay" => {
-                "Prioriza um atraso menor na saída do Next Boost. Pode reduzir a fluidez sob carga."
-            }
+            "nextBoostHud" => tr(
+                "Protects the game HUD in frames generated by Next Boost. Requires a compatible engine.",
+            ),
+            "nextBoostLowDelay" => tr(
+                "Prioritizes lower output latency in Next Boost. Motion can become less smooth under load.",
+            ),
             _ => "",
         }
     }
@@ -1890,7 +1908,11 @@ impl Portal {
                     .text_size(px(13.5))
                     .font_family(MONO_FONT)
                     .text_color(rgb(MUTED))
-                    .child(value.to_string().replace('.', ",")),
+                    .child(
+                        value
+                            .to_string()
+                            .replace('.', &i18n::current().decimal.to_string()),
+                    ),
             )
     }
 
@@ -2056,53 +2078,53 @@ impl Portal {
         const UPSCALE: &[&str] = &["srTarget", "videoSrQuality", "srMotion"];
         let mut body = div().flex().flex_col()
             .child(Self::flow_layout(
-                Self::flow_lead("Super-resolução",
-                    "Amplia a imagem recebida do PS5 para 1440p ou 4K usando IA ou filtros rápidos, aumentando a nitidez sem consumir mais banda da rede.",
+                Self::flow_lead(tr("Super resolution"),
+                    tr("Upscale the PS5 stream to 1440p or 4K using AI or fast filters. This improves sharpness without using more network bandwidth."),
                     Some(self.master("sr", cx))),
                 Self::dim_controls(
-                    self.effect_fields("Super-resolução", |f| UPSCALE.contains(&f.path), cx)
-                        .child(self.advanced(42_000, "upscale", "Ajustes avançados de upscale",
-                            || self.effect_fields("Super-resolução", |f| f.path != "sr" && !UPSCALE.contains(&f.path), cx), cx)),
+                    self.effect_fields("Super resolution", |f| UPSCALE.contains(&f.path), cx)
+                        .child(self.advanced(42_000, "upscale", tr("Advanced upscaling settings"),
+                            || self.effect_fields("Super resolution", |f| f.path != "sr" && !UPSCALE.contains(&f.path), cx), cx)),
                     self.setting_value("sr") != 0.),
                 split, false))
             .child(Self::flow_layout(
-                Self::flow_lead("Redução de ruído",
-                    "Suaviza granulação e artefatos de compressão da transmissão sem apagar texturas finas do jogo.",
+                Self::flow_lead(tr("Noise reduction"),
+                    tr("Reduce grain and compression artifacts while preserving fine detail."),
                     Some(self.master("videoDenoiseEnabled", cx))),
-                Self::dim_controls(self.effect_fields("Redução de ruído", |f| f.path != "videoDenoiseEnabled", cx),
+                Self::dim_controls(self.effect_fields("Noise reduction", |f| f.path != "videoDenoiseEnabled", cx),
                     self.setting_value("videoDenoiseEnabled") != 0.),
                 split, true))
             .child(Self::flow_layout(
-                Self::flow_lead("Antisserrilhamento",
-                    "Elimina bordas serrilhadas em linhas finas, vegetação e contornos de objetos durante o movimento.",
+                Self::flow_lead(tr("Anti-aliasing"),
+                    tr("Smooth jagged edges on thin lines, foliage and moving objects."),
                     Some(self.master("antiAlias.enabled", cx))),
-                Self::dim_controls(self.effect_fields("Antisserrilhamento", |f| f.path != "antiAlias.enabled", cx),
+                Self::dim_controls(self.effect_fields("Anti-aliasing", |f| f.path != "antiAlias.enabled", cx),
                     self.setting_value("antiAlias.enabled") != 0.),
                 split, true));
         let tabs = [
             (
-                "HDR de vídeo",
+                tr("Video HDR"),
                 "HDR",
                 "videoHdr.enabled",
-                "Ajuste a faixa dinâmica e o brilho da imagem.",
+                tr("Adjust the dynamic range and brightness of the image."),
             ),
             (
-                "Beleza",
-                "Beleza",
+                tr("Face retouching"),
+                "Face retouching",
                 "beauty.enabled",
-                "Ajuste a restauração de rosto e a suavização da pele.",
+                tr("Adjust face restoration and skin smoothing."),
             ),
             (
-                "Proteção de áreas",
-                "Proteção NR",
+                tr("Protected areas"),
+                "NR protection",
                 "protection.enabled",
-                "Proteja áreas da reconstrução neural.",
+                tr("Protect selected areas from neural reconstruction."),
             ),
             (
-                "Exclusão de efeitos",
-                "Exclusão de efeitos",
+                tr("Effect exclusion"),
+                "Effect exclusion",
                 "exclusion.enabled",
-                "Exclua áreas do processamento da imagem.",
+                tr("Exclude selected areas from image processing."),
             ),
         ];
         let mut strip = div()
@@ -2121,19 +2143,37 @@ impl Portal {
             ));
         }
         let (title, group, key, help) = tabs[self.filter_tab];
-        body = body.child(div().border_t_1().border_color(rgb(BORDER)).pt(px(28.))
-            .child(Self::flow_lead("Outros efeitos", "Ajustes complementares para telas HDR, suavização facial e áreas protegidas na imagem.", None))
-            .child(strip.mt_4())
-            .child(Self::flow_layout(Self::flow_lead(title, help, Some(self.master(key, cx))),
-                Self::dim_controls(self.effect_fields(group, |f| f.path != key, cx), self.setting_value(key) != 0.),
-                split, false).mt_4()));
+        body = body.child(
+            div()
+                .border_t_1()
+                .border_color(rgb(BORDER))
+                .pt(px(28.))
+                .child(Self::flow_lead(
+                    tr("Other effects"),
+                    tr("Adjust HDR, face smoothing and the areas protected from processing."),
+                    None,
+                ))
+                .child(strip.mt_4())
+                .child(
+                    Self::flow_layout(
+                        Self::flow_lead(title, help, Some(self.master(key, cx))),
+                        Self::dim_controls(
+                            self.effect_fields(group, |f| f.path != key, cx),
+                            self.setting_value(key) != 0.,
+                        ),
+                        split,
+                        false,
+                    )
+                    .mt_4(),
+                ),
+        );
         body
     }
 
     pub(super) fn dlss_page(&self, split: bool, cx: &Context<Self>) -> Div {
         let primary = self
             .effect_fields("DLSS NR", |f| f.path == "lowLatency", cx)
-            .child(self.effect_fields("Camada NR 1", |f| NR_PRIMARY.contains(&f.path), cx));
+            .child(self.effect_fields("NR layer 1", |f| NR_PRIMARY.contains(&f.path), cx));
         let advanced = self
             .effect_fields(
                 "DLSS NR",
@@ -2143,11 +2183,11 @@ impl Portal {
             .child(self.advanced(
                 42_040,
                 "dlss",
-                "Ajustes adicionais do DLSS",
+                tr("Additional DLSS settings"),
                 || self.effect_fields("DLSS NR", |f| f.path == "nrRuntime", cx),
                 cx,
             ));
-        let layers = ["Camada NR 1", "Camada NR 2", "Camada NR 3", "Camada NR 4"];
+        let layers = ["NR layer 1", "NR layer 2", "NR layer 3", "NR layer 4"];
         let count = (self.setting_value("nrLayerCount") as usize).clamp(1, layers.len());
         let active = self.nr_layer.min(count - 1);
         let mut tabs = div()
@@ -2159,7 +2199,7 @@ impl Portal {
         for i in 0..count {
             tabs = tabs.child(Self::tab(
                 42_050 + i,
-                format!("Camada {}", i + 1),
+                msg!("Layer {layer}", layer = i + 1),
                 i == active,
                 Action::ShowNrLayer(i),
                 cx,
@@ -2168,16 +2208,16 @@ impl Portal {
         div().flex().flex_col()
             .child(self.effect_health(false))
             .child(Self::flow_layout(
-                Self::flow_lead("Reconstrução neural",
-                    "Eleva a nitidez e recupera microdetalhes da transmissão em tempo real. Para aliviar a GPU, mantenha o processamento antes do upscaling.",
+                Self::flow_lead(tr("Neural reconstruction"),
+                    tr("Recover fine detail in the stream. Process before upscaling to reduce GPU load."),
                     Some(self.master("nr", cx))),
                 Self::dim_controls(primary, self.setting_value("nr") != 0.), split, false))
             .child(Self::flow_layout(
-                Self::flow_lead("Processamento avançado",
-                    "Controle quantas camadas neurais rodam em sequência, a fonte de movimento, a estabilização temporal e a reutilização de quadros.", None),
+                Self::flow_lead(tr("Advanced processing"),
+                    tr("Set the number of neural passes, motion source, temporal stabilization and frame reuse."), None),
                 advanced, split, true))
             .child(div().border_t_1().border_color(rgb(BORDER)).pt(px(30.))
-                .child(Self::flow_lead("Detalhes por camada", "Ajuste fino de modelo, anticintilação, efeito residual e correção de cor para cada camada ativa.", None))
+                .child(Self::flow_lead(tr("Layer details"), tr("Adjust the model, flicker reduction, residual effect and color correction for each active layer."), None))
                 .child(tabs.mt_4())
                 .child(self.effect_fields(layers[active], |f| !NR_PRIMARY.contains(&f.path), cx)))
     }
@@ -2201,7 +2241,7 @@ impl Portal {
                     .font_family(DISPLAY_FONT)
                     .text_size(px(20.))
                     .font_weight(FontWeight::BOLD)
-                    .child("Gerar quadros intermediários"),
+                    .child(tr("Generate intermediate frames")),
             )
             .child(
                 div()
@@ -2211,33 +2251,30 @@ impl Portal {
                     .flex_shrink_0()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child(if enabled { "Ligado" } else { "Desligado" })
+                    .child(if enabled { tr("On") } else { tr("Off") })
                     .child(self.master("multiplier", cx)),
             );
         let external = backend >= next_boost_fg::FIRST_EXTERNAL;
-        let panel =
-            panel_surface()
-                .p_4()
-                .child(master)
-                .child(self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx))
-                .when(backend == 4, |d| {
-                    d.child(
-                        div().py_2().text_sm().text_color(rgb(MUTED)).child(
-                            "6× a 8× são experimentais. A taxa atingida depende do hardware.",
-                        ),
-                    )
-                })
-                .child(self.advanced(
-                    42_060,
-                    "fg",
-                    if external {
-                        "Opções de captura"
-                    } else {
-                        "Ajustes do gerador"
-                    },
-                    || self.effect_fields("Frame Generation", |f| !PRIMARY.contains(&f.path), cx),
-                    cx,
-                ));
+        let panel = panel_surface()
+            .p_4()
+            .child(master)
+            .child(self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx))
+            .when(backend == 4, |d| {
+                d.child(div().py_2().text_sm().text_color(rgb(MUTED)).child(tr(
+                    "6× to 8× is experimental. The frame rate depends on your hardware.",
+                )))
+            })
+            .child(self.advanced(
+                42_060,
+                "fg",
+                if external {
+                    tr("Capture options")
+                } else {
+                    tr("Generator settings")
+                },
+                || self.effect_fields("Frame Generation", |f| !PRIMARY.contains(&f.path), cx),
+                cx,
+            ));
         div()
             .flex()
             .flex_col()
@@ -2253,16 +2290,19 @@ impl Portal {
             _ => ResetScope::Filters,
         };
         let backend = self.setting_value("frameGenerationBackend") as u32;
+        let aa_method = self.setting_value("antiAlias.method") as u32;
         let matches = |f: &quality::Field| {
             if page == Page::FrameGen && !fg_field_visible(f.path, backend) {
                 return false;
             }
-            f.label.to_lowercase().contains(&query)
+            let (label, _) = field_options(f, false, backend, aa_method);
+            tr(label).to_lowercase().contains(&query)
+                || tr(f.label).to_lowercase().contains(&query)
                 || (f.path == "frameGenerationBackend"
-                    && "modo de geração gerador".contains(&query))
-                || (f.path == "nextBoostLowDelay" && "fila de baixa latência".contains(&query))
+                    && tr("generation mode generator").contains(&query))
+                || (f.path == "nextBoostLowDelay" && tr("low-latency queue").contains(&query))
                 || f.path.to_lowercase().contains(&query)
-                || f.group.to_lowercase().contains(&query)
+                || tr(f.group).to_lowercase().contains(&query)
                 || Self::field_hint(f.path).to_lowercase().contains(&query)
         };
         let mut result = div().flex().flex_col().gap_3();
@@ -2271,7 +2311,7 @@ impl Portal {
             if scope.contains(f) && matches(f) && found.insert(f.group) {
                 result = result.child(
                     div()
-                        .child(Self::heading(f.group))
+                        .child(Self::heading(tr(f.group)))
                         .child(self.effect_fields(f.group, matches, cx)),
                 );
             }
@@ -2280,7 +2320,7 @@ impl Portal {
             result = result.child(
                 div()
                     .text_color(rgb(MUTED))
-                    .child("Nenhum ajuste encontrado."),
+                    .child(tr("No matching settings.")),
             );
         }
         result
@@ -2365,14 +2405,14 @@ impl Portal {
 
     pub(super) fn connection_status(&self) -> (&'static str, u32) {
         match self.status {
-            1 if self.session_chrome == chrome::Session::Reopening => ("Reconectando…", FOCUS),
-            1 => ("Conectando…", FOCUS),
-            2 => ("Em reprodução", 0xb4e199),
-            3 => ("Pausado", 0xffca71),
-            5 => ("Desconectando…", MUTED),
-            6 => ("Falha na sessão", 0xff8799),
-            _ if self.profile.is_file() => ("Vinculado", 0xb4e199),
-            _ => ("Não vinculado", SUBTLE),
+            1 if self.session_chrome == chrome::Session::Reopening => (tr("Reconnecting…"), FOCUS),
+            1 => (tr("Connecting…"), FOCUS),
+            2 => (tr("Playing"), 0xb4e199),
+            3 => (tr("Playback paused"), 0xffca71),
+            5 => (tr("Disconnecting…"), MUTED),
+            6 => (tr("Session failed"), 0xff8799),
+            _ if self.profile.is_file() => (tr("Paired"), 0xb4e199),
+            _ => (tr("Unpaired"), SUBTLE),
         }
     }
 
@@ -2397,7 +2437,7 @@ impl Portal {
         let mut nested = div().ml_3().my(px(5.)).flex().flex_col().gap_1();
         for (i, (label, dest, glyph, badge)) in [
             (
-                "Filtros e Upscale",
+                tr("Filters & Upscaling"),
                 Page::Quality,
                 "SlidersHorizontal.svg",
                 (effect_count > 0).then(|| effect_count.to_string()),
@@ -2406,10 +2446,10 @@ impl Portal {
                 "DLSS 5",
                 Page::Dlss,
                 "Sparkles.svg",
-                (self.setting_value("nr") != 0.).then(|| "Ativo".to_owned()),
+                (self.setting_value("nr") != 0.).then(|| tr("Active").to_owned()),
             ),
             (
-                "Frame Generation",
+                tr("Frame Generation"),
                 Page::FrameGen,
                 "Layers3.svg",
                 (self.setting_value("multiplier") > 1.)
@@ -2442,7 +2482,7 @@ impl Portal {
             .mt(px(20.))
             .child(self.nav_item(
                 40_000,
-                "Visão geral",
+                tr("Overview"),
                 Page::Session,
                 current,
                 "House.svg",
@@ -2457,12 +2497,12 @@ impl Portal {
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(MUTED))
-                    .child("Qualidade de imagem"),
+                    .child(tr("Image quality")),
             )
             .child(nested)
             .child(self.nav_item(
                 40_002,
-                "Configurações",
+                tr("Settings"),
                 Page::Network,
                 current,
                 "Settings2.svg",
@@ -2522,9 +2562,9 @@ impl Portal {
                     .child(div().p_2().child(Self::button(
                         801,
                         if self.setting_value("multiplier") > 1. {
-                            "Desligar Next Boost"
+                            tr("Turn off Next Boost")
                         } else {
-                            "Ligar Next Boost"
+                            tr("Turn on Next Boost")
                         },
                         Action::ToggleFg,
                         cx,
@@ -2533,7 +2573,7 @@ impl Portal {
             }
             rail = rail.child(div().p_2().child(Self::button(
                 800,
-                "Desconectar",
+                tr("Disconnect"),
                 Action::Stop,
                 cx,
             )));
@@ -2572,7 +2612,7 @@ impl Portal {
             .gap_2()
             .h(px(24.))
             .text_size(px(14.))
-            .font_weight(if label == "Não vinculado" {
+            .font_weight(if color == SUBTLE {
                 FontWeight(520.)
             } else {
                 FontWeight::SEMIBOLD
@@ -2586,27 +2626,29 @@ impl Portal {
         let live = matches!(self.status, 1..=3);
         let (status, color) = self.connection_status();
         let detail = if paired {
-            "Transmita do seu console com os ajustes de imagem do PSFlow."
+            tr("Stream from your console with PSFlow’s image settings.")
         } else {
-            "Vincule seu console na rede local para transmitir com reconstrução neural e geração de quadros."
+            tr(
+                "Pair your console on the local network to stream with neural reconstruction and frame generation.",
+            )
         };
         let (primary, glyph, action, secondary) = if live {
             (
-                "Voltar ao jogo",
+                tr("Return to game"),
                 "Play.svg",
                 Action::Page(Page::Stream),
-                Some(("Desconectar", Action::Stop)),
+                Some((tr("Disconnect"), Action::Stop)),
             )
         } else if paired {
             (
-                "Conectar",
+                tr("Connect"),
                 "Play.svg",
                 Action::Connect,
-                Some(("Acordar console", Action::Wake)),
+                Some((tr("Wake console"), Action::Wake)),
             )
         } else {
             (
-                "Vincular console",
+                tr("Pair console"),
                 "Gamepad2.svg",
                 Action::Page(Page::Pair),
                 None,
@@ -2638,7 +2680,7 @@ impl Portal {
             .when(!live && !paired, |d| {
                 d.child(Self::quiet_button(
                     8011,
-                    "+ Adicionar IP",
+                    tr("+ Add IP address"),
                     Action::PairStep(PairStep::Address),
                     cx,
                 ))
@@ -2693,13 +2735,13 @@ impl Portal {
                     .child(
                         Self::quiet_button_base(8012, Action::ScanNetwork, cx)
                             .child(icon("Search.svg", MUTED))
-                            .child("Buscar na rede"),
+                            .child(tr("Search network")),
                     )
                     .when(!live, |d| {
                         d.child(
                             Self::quiet_button_base(8013, Action::LocalVideo, cx)
                                 .child(icon("Film.svg", MUTED))
-                                .child("Testar vídeo local"),
+                                .child(tr("Test local video")),
                         )
                     }),
             )
@@ -2707,9 +2749,9 @@ impl Portal {
                 d.child(Self::quiet_button(
                     8014,
                     if self.profile.is_file() {
-                        "Vincular outro console"
+                        tr("Pair another console")
                     } else {
-                        "Adicionar console"
+                        tr("Add console")
                     },
                     Action::Page(Page::Pair),
                     cx,
@@ -2750,21 +2792,23 @@ impl Portal {
     }
 
     pub(super) fn streaming_card(&self, split: bool, compact: bool, cx: &Context<Self>) -> Div {
-        let mut bitrate =
-            Self::setting_row("Bitrate", "Limite de dados da transmissão na rede local.");
+        let mut bitrate = Self::setting_row(
+            tr("Bitrate"),
+            tr("Bandwidth limit for streaming over your local network."),
+        );
         bitrate = bitrate.child(self.bitrate_control(false, cx));
 
         let controls = div().flex().flex_col().child(bitrate.relative());
         let controls = [
             (
                 "DLSS 5",
-                "Melhora a nitidez e a reconstrução neural da imagem.",
+                tr("Improve sharpness and neural image reconstruction."),
                 "nr",
                 Page::Dlss,
             ),
             (
-                "Frame Generation",
-                "Gera quadros intermediários para suavizar o movimento.",
+                tr("Frame Generation"),
+                tr("Generate intermediate frames for smoother motion."),
                 "multiplier",
                 Page::FrameGen,
             ),
@@ -2788,28 +2832,46 @@ impl Portal {
             )
         });
 
-        panel_surface().flex().items_start().mt_3().px_4()
+        panel_surface()
+            .flex()
+            .items_start()
+            .mt_3()
+            .px_4()
             .when(!split, |d| d.flex_col())
             .gap(px(if compact { 24. } else { 40. }))
-            .pt(px(if compact { 24. } else { 32. })).pb(px(if compact { 16. } else { 24. }))
-            .child(Self::flow_lead(
-                "Qualidade rápida",
-                "Ajuste o limite de banda e ligue ou desligue os recursos principais antes de conectar.",
-                None,
-            ).when(split, |d| d.w(relative(if compact { 0.30 } else { 0.35 })).flex_shrink_0()))
-            .child(controls.min_w_0().when(split, |d| d.flex_1()).when(!split, |d| d.w_full()))
+            .pt(px(if compact { 24. } else { 32. }))
+            .pb(px(if compact { 16. } else { 24. }))
+            .child(
+                Self::flow_lead(
+                    tr("Quick settings for video"),
+                    tr("Set the bandwidth limit and turn features on or off before connecting."),
+                    None,
+                )
+                .when(split, |d| {
+                    d.w(relative(if compact { 0.30 } else { 0.35 }))
+                        .flex_shrink_0()
+                }),
+            )
+            .child(
+                controls
+                    .min_w_0()
+                    .when(split, |d| d.flex_1())
+                    .when(!split, |d| d.w_full()),
+            )
     }
 
     fn discovery_list(&self, cx: &Context<Self>) -> Div {
         let mut list = div().flex().flex_col().gap_2().flex_1();
         match &self.discovery {
-            discovery::State::Searching => list = list.child("Buscando PS5 na rede local…"),
+            discovery::State::Searching => {
+                list = list.child(tr("Searching the local network for PS5 consoles…"))
+            }
             discovery::State::Found(consoles) => {
                 for (index, console) in consoles.iter().enumerate() {
                     let state = if console.standby {
-                        "Em repouso"
+                        tr("In rest mode")
                     } else {
-                        "Ligado"
+                        tr("On")
                     };
                     list = list.child(Self::button(
                         20 + index,
@@ -2820,11 +2882,10 @@ impl Portal {
                 }
             }
             discovery::State::Empty => {
-                list =
-                    list.child("Nenhum PlayStation 5 encontrado automaticamente nesta rede local.")
+                list = list.child(tr("No PlayStation 5 found on this network."))
             }
             discovery::State::Failed(code) => {
-                list = list.child(format!("A busca na rede falhou ({code})."))
+                list = list.child(msg!("Network search failed ({code}).", code = code))
             }
         }
         list.p_4()
@@ -2852,7 +2913,7 @@ impl Portal {
                         |d| {
                             d.child(Self::button(
                                 3,
-                                "Adicionar por IP",
+                                tr("Add by IP"),
                                 Action::PairStep(PairStep::Address),
                                 cx,
                             ))
@@ -2860,43 +2921,84 @@ impl Portal {
                     )
                     .when(
                         !matches!(self.discovery, discovery::State::Searching),
-                        |d| d.child(Self::button(5, "Buscar novamente", Action::Scan, cx)),
+                        |d| d.child(Self::button(5, tr("Search again"), Action::Scan, cx)),
                     ),
             )
     }
 
     pub(super) fn network_page(&self, split: bool, cx: &Context<Self>) -> Div {
+        let language_menu = chrome::MenuSpec::Language;
+        let language = Self::setting_row(tr("Language"), "").child(
+            self.select_menu(
+                Self::button_base(36_014, Action::OpenMenu(language_menu), cx)
+                    .child(i18n::current().name.as_str())
+                    .min_w(px(154.))
+                    .justify_between(),
+                language_menu,
+                i18n::selected(),
+                i18n::LANGUAGES
+                    .iter()
+                    .map(|language| language.name.as_str()),
+                false,
+                cx,
+            ),
+        );
         let paired = self.profile.is_file();
         let summary = if paired && self.can_unlink() {
-            "Perfil salvo pelo PSFlow neste computador."
+            tr("PSFlow saved this profile on this PC.")
         } else if paired {
-            "Encerre a sessão ou o pareamento para desvincular."
+            tr("End the session or finish pairing to unlink.")
         } else {
-            "Nenhum perfil de PS5 salvo neste computador."
+            tr("No PS5 profile is saved on this PC.")
         };
-        let console = Self::setting_row("Perfil local do PS5", summary).when(
+        let console = Self::setting_row(tr("Local PS5 profile"), summary).when(
             paired && self.can_unlink(),
             |row| {
                 row.child(
-                    Self::button(36_011, "Desvincular PS5", Action::AskUnlink, cx)
+                    Self::button(36_011, tr("Unlink PS5"), Action::AskUnlink, cx)
                         .text_color(rgb(0xe4e5ea)),
                 )
             },
         );
         let reset = Self::setting_row(
-            "Redefinir todos os ajustes de vídeo",
-            "Restaura Filtros, DLSS 5, Frame Generation e o limite de banda. Presets e vínculo são mantidos.",
-        ).child(Self::button(36_012, "Redefinir tudo", Action::AskReset(ResetScope::All), cx));
-        let about =
-            Self::setting_row("Aplicativo", "Versão e informações do PSFlow Desktop.").child(
-                Self::quiet_button(36_000, "Sobre ›", Action::Page(Page::About), cx),
-            );
-        let consoles_lead = Self::flow_lead("Consoles na rede",
-            "Consoles PlayStation 5 encontrados automaticamente na sua rede local. Clique em um console para vincular.", None)
-            .when(!matches!(self.discovery, discovery::State::Searching), |d| d.child(
-                Self::button(36_002, "Buscar novamente", Action::Scan, cx).mt_4().w(px(134.)).min_h(px(32.))))
-            .when(matches!(self.discovery, discovery::State::Searching), |d| d.child(
-                div().mt_4().text_size(px(13.)).text_color(rgb(SUBTLE)).child("Buscando…")));
+            tr("Reset all video settings"),
+            tr("Restore filters, DLSS 5, frame generation and the bandwidth limit. Your presets and pairing are kept."),
+        ).child(Self::button(36_012, tr("Reset all"), Action::AskReset(ResetScope::All), cx));
+        let about = Self::setting_row(
+            tr("Application"),
+            tr("Version and information about PSFlow Desktop."),
+        )
+        .child(Self::quiet_button(
+            36_000,
+            tr("About ›"),
+            Action::Page(Page::About),
+            cx,
+        ));
+        let consoles_lead = Self::flow_lead(
+            tr("Consoles on the network"),
+            tr("Select a PlayStation 5 on your local network to pair it."),
+            None,
+        )
+        .when(
+            !matches!(self.discovery, discovery::State::Searching),
+            |d| {
+                d.child(
+                    Self::button(36_002, tr("Search again"), Action::Scan, cx)
+                        .mt_4()
+                        .w(px(134.))
+                        .min_h(px(32.)),
+                )
+            },
+        )
+        .when(matches!(self.discovery, discovery::State::Searching), |d| {
+            d.child(
+                div()
+                    .mt_4()
+                    .text_size(px(13.))
+                    .text_color(rgb(SUBTLE))
+                    .child(tr("Searching…")),
+            )
+        });
         let network = div()
             .flex()
             .flex_col()
@@ -2906,7 +3008,7 @@ impl Portal {
                 div().mt_4().child(
                     Self::button(
                         36_003,
-                        "+ Adicionar por IP",
+                        tr("+ Add by IP"),
                         Action::PairStep(PairStep::Address),
                         cx,
                     )
@@ -2921,11 +3023,17 @@ impl Portal {
             .child(Self::flow_layout(consoles_lead, network, split, true))
             .child(Self::flow_layout(
                 Self::flow_lead(
-                    "Console e preferências",
-                    "Gerencie o perfil local do PS5, os ajustes de vídeo e as informações do aplicativo.",
+                    tr("Console and preferences"),
+                    tr("Manage the saved PS5 profile, video settings and app preferences."),
                     None,
                 ),
-                div().flex().flex_col().child(console).child(reset).child(about),
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(language)
+                    .child(console)
+                    .child(reset)
+                    .child(about),
                 split,
                 true,
             ))

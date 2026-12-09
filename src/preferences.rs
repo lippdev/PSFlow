@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use serde_json::{Map, Value};
 use std::{
     fs,
@@ -68,7 +69,7 @@ impl Drop for StagedFile {
     }
 }
 
-pub fn write_quality(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     StagedFile::prepare(path, bytes)?.commit()
 }
 
@@ -150,7 +151,7 @@ impl SavedProfile {
         if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "O perfil não é um arquivo local comum.",
+                tr("The profile is not a regular local file."),
             ));
         }
         Ok(Self {
@@ -164,7 +165,7 @@ impl SavedProfile {
         if Self::inspect(path)? != self {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "O perfil mudou. Confirme novamente.",
+                tr("The profile has changed. Confirm again."),
             ));
         }
         fs::remove_file(path)
