@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from publish import verify_assets
+from publish import verify_assets, verify_installer
 
 
 class ReleaseAssets(unittest.TestCase):
@@ -39,6 +39,22 @@ class ReleaseAssets(unittest.TestCase):
             data.write(b"changed after checksum")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             verify_assets(self.directory, self.version)
+
+    def test_installer_must_be_a_checksummed_windows_executable(self):
+        setup = self.directory / "PSFlow-Setup.exe"
+        header = b"MZ" + bytes(58) + (64).to_bytes(4, "little")
+        setup.write_bytes(header + b"PE\0\0")
+        sums = self.directory / "SHA256SUMS.txt"
+        def update_sum():
+            sums.write_text(f"{hashlib.sha256(setup.read_bytes()).hexdigest()}  {setup.name}\n", encoding="ascii")
+        update_sum()
+        self.assertEqual(verify_installer(self.directory), (setup, sums))
+        setup.write_bytes(header + b"bad!")
+        with self.assertRaisesRegex(ValueError, "SHA256"):
+            verify_installer(self.directory)
+        update_sum()
+        with self.assertRaisesRegex(ValueError, "Invalid Windows installer"):
+            verify_installer(self.directory)
 
     def test_registry_license_with_epoch_timestamp_survives_packaging(self):
         stage = self.directory / "contents"

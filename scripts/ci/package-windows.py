@@ -114,7 +114,7 @@ def package(args):
         notices(stage, args)
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         (stage / "README.txt").write_text(
-            f"PSFlow {version} | Windows x64\n\nExtract the entire folder and open psflow.exe.\n"
+            f"PSFlow {version} | Windows x64\n\nOpen PSFlow from the Windows Start menu or run psflow.exe in this folder.\n"
             "Press F10 for quick settings while streaming. To change the interface language, open Settings > Language.\n"
             "Windows protects the console profile. Optional GPU features require the vendor runtimes.\n\n"
             f"Instructions and source for this build: https://github.com/lippdev/PSFlow/tree/{commit}\n"
