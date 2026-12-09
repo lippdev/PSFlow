@@ -6,7 +6,7 @@ Consulte o SKILL.md da skill aplicável e os arquivos de referência que ela ind
 
 ## Interface e protótipos
 
-- Comece as mudanças visuais em HTML independente em prototypes/. Valide a direção com o usuário antes de portar para GPUI. A identidade do PSFlow usa arte ASCII feita com caracteres, inclusive PS5 e DualSense. Preserve a seleção vertical de bitrate com todos os valores visíveis.
+- Crie os protótipos HTML em `prototypes/`, pasta local ignorada pelo Git. Valide a direção com o usuário antes de portar para GPUI. A identidade do PSFlow usa arte ASCII feita com caracteres, inclusive PS5 e DualSense. Preserve a seleção vertical de bitrate com todos os valores visíveis.
 - Use **prototype** para comparar composições e **hallmark** para revisar identidade, hierarquia, tipografia e densidade. Use **unslop-ui** para revisar rótulos, elementos decorativos e textos redundantes.
 - Use **apple-design** no comportamento. Ao abrir o seletor de bitrate, o foco deve acompanhar a interação; Esc fecha e devolve o foco ao controle. O comando de conectar deve dar retorno imediato mesmo quando o console demora. A preferência por movimento reduzido deve ser respeitada.
 - Use **animate** para uma transição, **choreograph** para coordenar várias e **gestures** nas interações de manipulação direta. Use **remove-animations** em ações frequentes, **review-animations** para revisar o resultado e **animation-performance** para medir fluidez da UI. Meça o pipeline de vídeo separadamente.

@@ -43,8 +43,7 @@ def notices(stage, args):
                 dest = licenses / "sdk" / sdk.name
                 dest.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(notice, dest)
-    for manifest in [*ROOT.glob("assets/OFL-*.txt"), ROOT / "assets/LICENSE-Lucide.txt",
-                     ROOT / "prototypes/fonts/OFL-Instrument-Sans.txt"]:
+    for manifest in [*ROOT.glob("assets/OFL-*.txt"), ROOT / "assets/LICENSE-Lucide.txt"]:
         shutil.copy2(manifest, licenses)
     shutil.copy2(args.dovi_source / "LICENSE", licenses / "libdovi.txt")
     for prefix in args.prefix:

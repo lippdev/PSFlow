@@ -19,7 +19,7 @@ As configurações do PSFlow para **DLSS MFG** (`generator=0`, HUD ligado/deslig
 
 ## Verificar a geometria dos Ajustes rápidos
 
-Com a ponte recém-compilada em `PORTAL_NATIVE_DIR` e as dependências no `PATH`, execute `cargo run --locked --example panel_geometry_check`. A fixture mantém as janelas ocultas e não injeta entrada. Ela confere o HWND, o viewport e o primeiro layout do GPUI na primeira e na segunda expansão de 100×48 para o painel completo, em proporções estreitas e com altura de 1080. Também confere o hit-test do aviso compacto e que fixar/soltar não muda o HWND nem o retângulo de vídeo externo. Isso usa o DPI real da máquina, sem alterar as configurações do Windows. O [protótipo isolado](../prototypes/ajustes-rapidos-next-boost.html) usa dados sintéticos e pode ser inspecionado em larguras e escalas diferentes sem iniciar o PSFlow.
+Com a ponte recém-compilada em `PORTAL_NATIVE_DIR` e as dependências no `PATH`, execute `cargo run --locked --example panel_geometry_check`. A fixture mantém as janelas ocultas e não injeta entrada. Ela confere o HWND, o viewport e o primeiro layout do GPUI na primeira e na segunda expansão de 100×48 para o painel completo, em proporções estreitas e com altura de 1080. Também confere o hit-test do aviso compacto e que fixar/soltar não muda o HWND nem o retângulo de vídeo externo. Isso usa o DPI real da máquina, sem alterar as configurações do Windows.
 
 ## Comparação em sessão gráfica reservada
 
