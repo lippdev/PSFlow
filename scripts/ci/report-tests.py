@@ -32,18 +32,18 @@ def report(args):
         result = re.search(r"^Ran (\d+) tests? in ([\d.]+)s$", log, re.MULTILINE)
         if not result or int(result[1]) == 0:
             raise ValueError("unittest did not report any tests")
-        suites.append({"suite": "Medições e pacote", "tests": int(result[1]),
+        suites.append({"suite": "Measurements, translations and packaging", "tests": int(result[1]),
                        "failed": sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", log)),
                        "skipped": sum(map(int, re.findall(r"skipped=(\d+)", log))),
                        "seconds": float(result[2])})
     record = {"commit": os.environ.get("GITHUB_SHA"), "runner": os.environ.get("RUNNER_OS"), "suites": suites}
-    summary = ["### Testes automatizados", "", "| Suíte | Testes | Falhas | Ignorados | Tempo dos testes |",
+    summary = ["### Automated tests", "", "| Suite | Tests | Failed | Skipped | Test time |",
                "|---|---:|---:|---:|---:|"]
     for s in suites:
         summary.append("| {suite} | {tests} | {failed} | {skipped} | {seconds:.3f} s |".format(**s))
     if args.package:
         record["package_bytes"] = args.package.stat().st_size
-        summary += ["", f"Pacote Windows x64 · {record['package_bytes'] / 2**20:.1f} MiB"]
+        summary += ["", f"Windows x64 package · {record['package_bytes'] / 2**20:.1f} MiB"]
     args.output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a", encoding="utf-8") as out:

@@ -1,3 +1,4 @@
+use crate::i18n::{msg, tr};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -129,14 +130,14 @@ fn generator(backend: u32) -> Option<(u32, &'static str)> {
     }
 }
 
-pub fn runtime(backend: u32) -> Result<PathBuf, String> {
-    let exe = engine().ok_or("Motor Next Boost ausente no pacote do PSFlow.")?;
+pub fn runtime(backend: u32) -> Result<PathBuf, &'static str> {
+    let exe = engine().ok_or("The Next Boost engine is missing from this installation.")?;
     let dir = exe.parent().unwrap();
     match backend {
         9 => Ok(exe),
         10 if dir.join("nvngx_dlssg.dll").is_file() => Ok(exe),
         11 if dir.join("xess/libxess_fg.dll").is_file() => Ok(exe),
-        _ => Err("Pacote do gerador Next Boost ausente.".into()),
+        _ => Err("The Next Boost generator package is missing."),
     }
 }
 
@@ -146,6 +147,44 @@ pub fn engine() -> Option<PathBuf> {
         .parent()?
         .join("framegen/engine/nvngx.dll");
     path.is_file().then_some(path)
+}
+
+#[derive(Default, Debug, Clone, PartialEq)]
+pub enum Status {
+    #[default]
+    Idle,
+    Starting,
+    WaitingForFrames,
+    Rates {
+        source: u32,
+        output: u32,
+    },
+    Unavailable(&'static str),
+    StartError(String),
+    EngineError(String),
+    Stopped,
+}
+
+impl Status {
+    pub fn failed(&self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable(_) | Self::StartError(_) | Self::EngineError(_) | Self::Stopped
+        )
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::Idle => String::new(),
+            Self::Starting => tr("Starting Next Boost…").into(),
+            Self::WaitingForFrames => tr("Next Boost · waiting for frames").into(),
+            Self::Rates { source, output } => format!("Next Boost · {source} → {output} FPS"),
+            Self::Unavailable(key) => tr(key).into(),
+            Self::StartError(error) => msg!("Could not start Next Boost: {e}", e = error),
+            Self::EngineError(error) => msg!("Next Boost error · {detail}", detail = error),
+            Self::Stopped => tr("Next Boost stopped. Turn it off and back on to retry.").into(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -163,7 +202,7 @@ pub struct NextBoostFg {
     pub final_fps: Option<u32>,
     backend: u32,
     stopping: Option<Instant>,
-    pub status: String,
+    pub status: Status,
     pub applied_multiplier: u32,
 }
 
@@ -189,32 +228,32 @@ impl NextBoostFg {
     pub fn hud_status(&self, requested: bool, backend: u32, multiplier: f32) -> &'static str {
         if !requested {
             return if self.options.hud && self.child.is_some() {
-                "Desligar · reiniciando captura"
+                tr("Turning off · restarting capture")
             } else {
-                "Desligada"
+                ""
             };
         }
         if multiplier <= 1. {
-            return "Solicitada · geração desligada";
+            return tr("Requested · generation is off");
         }
         if !self.options.hud || backend != self.backend || self.stopping.is_some() {
-            return "Solicitada · próxima captura";
+            return tr("Requested · next capture");
         }
         match self.hud {
-            Hud::Off => "Solicitada · sem captura ativa",
-            Hud::Waiting(_) => "Solicitada · aguardando o motor",
-            Hud::NotConfirmed => "Solicitada · composição não confirmada",
-            Hud::Composed => "Aplicada · composição informada pelo motor",
-            Hud::Unavailable => "Indisponível nesta captura",
+            Hud::Off => tr("Requested · no active capture"),
+            Hud::Waiting(_) => tr("Requested · waiting for the engine"),
+            Hud::NotConfirmed => tr("Requested · composition unconfirmed"),
+            Hud::Composed => tr("Applied · engine confirmed composition"),
+            Hud::Unavailable => tr("Unavailable for this capture"),
         }
     }
 
     pub fn queue_status(&self) -> &'static str {
         match self.low_delay {
             Applied::Off => "",
-            Applied::Waiting => "Fila de menor atraso solicitada · aguardando confirmação",
-            Applied::Active => "Fila de menor atraso ativa · Queue 0",
-            Applied::Unavailable => "Fila de menor atraso indisponível · fila padrão",
+            Applied::Waiting => tr("Low-latency queue requested · awaiting confirmation"),
+            Applied::Active => tr("Low-latency queue active · Queue 0"),
+            Applied::Unavailable => tr("Low-latency queue unavailable · using the default queue"),
         }
     }
 
@@ -259,12 +298,12 @@ impl NextBoostFg {
         hwnd: isize,
         multiplier: u32,
         backend: u32,
-    ) -> Result<(), String> {
+    ) -> Result<(), Status> {
         self.applied_multiplier = 0;
-        let exe = runtime(backend)?;
-        let (code, name) = generator(backend).ok_or("Gerador desconhecido")?;
+        let exe = runtime(backend).map_err(Status::Unavailable)?;
+        let (code, name) = generator(backend).ok_or(Status::Unavailable("Unknown generator"))?;
         if hwnd == 0 {
-            return Err("Janela de vídeo indisponível.".into());
+            return Err(Status::Unavailable("The video window is unavailable."));
         }
         let reviewed = reviewed_engine(&exe);
         let hud_installed = ["ai/smhud.onnx", "ai/DirectML.dll", "ai/onnxruntime.dll"]
@@ -292,7 +331,7 @@ impl NextBoostFg {
             !self.options.final_only,
             &capture,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Status::StartError(e.to_string()))?;
         self.config_file = Some(cfg.clone());
         let mut command = Command::new(&exe);
         if verbose {
@@ -314,7 +353,7 @@ impl NextBoostFg {
                 Stdio::null()
             })
             .spawn()
-            .map_err(|e| format!("Falha ao iniciar Next Boost: {e}"))?;
+            .map_err(|e| Status::StartError(e.to_string()))?;
         self.hud = hud;
         self.low_delay = low_delay;
         self.capture_hwnd = hwnd;
@@ -405,7 +444,7 @@ impl NextBoostFg {
                             break;
                         }
                     }
-                    Some("@fps") if !self.status.starts_with("Falha") => {
+                    Some("@fps") if !self.status.failed() => {
                         if let (Some(base), Some(out)) = (parts.next(), parts.next()) {
                             self.final_fps = if self.options.final_only {
                                 out.parse().ok()
@@ -413,14 +452,12 @@ impl NextBoostFg {
                                 None
                             };
                             self.status = match (base.parse::<u32>(), out.parse::<u32>()) {
-                                (Ok(base), Ok(out)) => format!("Next Boost · {base} → {out} FPS"),
-                                _ => "Next Boost · aguardando quadros".into(),
+                                (Ok(source), Ok(output)) => Status::Rates { source, output },
+                                _ => Status::WaitingForFrames,
                             };
                         }
                     }
-                    Some("@mfg")
-                        if !line.contains("unavailable") && !self.status.starts_with("Falha") =>
-                    {
+                    Some("@mfg") if !line.contains("unavailable") && !self.status.failed() => {
                         self.applied_multiplier =
                             parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
                         if self.applied_multiplier <= 1 && self.hud == Hud::Composed {
@@ -436,16 +473,16 @@ impl NextBoostFg {
                             self.hud = Hud::Unavailable;
                         }
                         self.low_delay = Applied::Off;
-                        self.status =
-                            format!("Falha no Next Boost · {}", line.trim_start_matches('@'))
+                        self.status = Status::EngineError(line.trim_start_matches('@').to_owned());
                     }
                     _ => {}
                 }
             }
         }
         if wrong_source {
-            self.status =
-                "Falha no Next Boost · fonte WGC não é a janela de vídeo do PSFlow.".into();
+            self.status = Status::Unavailable(
+                "Next Boost error · the WGC source is not the PSFlow video window.",
+            );
             self.applied_multiplier = 0;
             self.final_fps = None;
             self.stop();
@@ -468,9 +505,8 @@ impl NextBoostFg {
                 let _ = child.kill();
             }
             if let Ok(Some(_)) = child.try_wait() {
-                if self.stopping.take().is_none() && !self.status.starts_with("Falha") {
-                    self.status =
-                        "Next Boost encerrou. Desative e ative para tentar novamente.".into();
+                if self.stopping.take().is_none() && !self.status.failed() {
+                    self.status = Status::Stopped;
                 }
                 self.applied_multiplier = 0;
                 self.final_fps = None;
@@ -493,11 +529,11 @@ impl NextBoostFg {
                 self.options = options;
                 self.backend = backend;
                 self.status = if wanted == 0 {
-                    String::new()
+                    Status::Idle
                 } else {
                     self.start(root, hwnd, wanted, backend)
                         .err()
-                        .unwrap_or_else(|| "Iniciando Next Boost…".into())
+                        .unwrap_or(Status::Starting)
                 };
             } else if self.stopping.is_some() {
                 self.requested = 0;
@@ -567,7 +603,7 @@ mod tests {
         assert!(motion.child.is_none());
         assert!(!motion.tick(Path::new("."), 0, 4, 9, options));
         assert!(motion.tick(Path::new("."), 0, 0, 9, options));
-        assert!(motion.status.is_empty());
+        assert_eq!(motion.status, Status::Idle);
     }
 
     #[test]
@@ -724,17 +760,14 @@ mod tests {
         motion.update_hud_deadline(now + HUD_REPORT_WAIT);
         assert_eq!(
             motion.hud_status(true, 10, 2.),
-            "Solicitada · composição não confirmada"
+            "Requested · composition unconfirmed"
         );
-        assert_eq!(motion.hud_status(false, 10, 2.), "Desligada");
-        assert_eq!(
-            motion.hud_status(true, 9, 2.),
-            "Solicitada · próxima captura"
-        );
+        assert_eq!(motion.hud_status(false, 10, 2.), "");
+        assert_eq!(motion.hud_status(true, 9, 2.), "Requested · next capture");
         motion.accept_diagnostic("[hud] SMHUD is not available (DirectML)");
         assert_eq!(
             motion.hud_status(true, 10, 2.),
-            "Indisponível nesta captura"
+            "Unavailable for this capture"
         );
         motion.stop();
         assert_ne!(motion.hud, Hud::Composed);

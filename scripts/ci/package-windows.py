@@ -113,12 +113,12 @@ def package(args):
                 raise FileNotFoundError(f"Missing compiled shader {name}")
         notices(stage, args)
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        (stage / "LEIA-ME.txt").write_text(
-            f"PSFlow {version} | Windows x64\n\nExtraia a pasta inteira e abra psflow.exe.\n"
-            "O perfil do console fica protegido pelo Windows. F10 abre os ajustes durante a transmissão.\n"
-            "Os recursos opcionais de GPU usam os runtimes fornecidos pelos respectivos fabricantes.\n\n"
-            f"Instruções e código deste build: https://github.com/lippdev/PSFlow/tree/{commit}\n"
-            f"Fontes e licenças dos componentes: https://github.com/lippdev/PSFlow/blob/{commit}/docs/proveniencia.md\n",
+        (stage / "README.txt").write_text(
+            f"PSFlow {version} | Windows x64\n\nExtract the entire folder and open psflow.exe.\n"
+            "Press F10 for quick settings while streaming. To change the interface language, open Settings > Language.\n"
+            "Windows protects the console profile. Optional GPU features require the vendor runtimes.\n\n"
+            f"Instructions and source for this build: https://github.com/lippdev/PSFlow/tree/{commit}\n"
+            f"Component source and licenses: https://github.com/lippdev/PSFlow/blob/{commit}/docs/provenance.md\n",
             encoding="utf-8")
         smoke(stage, version)
         archive = out / f"PSFlow-{version}-windows-x64.zip"
