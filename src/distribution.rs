@@ -1,4 +1,4 @@
-use reqwest::blocking::Client;
+use reqwest::{Url, blocking::Client};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -243,6 +243,15 @@ impl Installer {
     }
 }
 
+pub(super) fn feedback_url(version: &str, language: &str, title: &str, prompt: &str) -> Url {
+    let body = format!("{prompt}\n\n\n---\nPSFlow {version} | Windows x64 | {language}");
+    Url::parse_with_params(
+        "https://github.com/lippdev/PSFlow/issues/new",
+        [("title", title), ("body", &body)],
+    )
+    .expect("fixed issue URL")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +318,21 @@ mod tests {
             verified_release(v, incomplete),
             Err(Error::Integrity)
         ));
+    }
+
+    #[test]
+    fn feedback_opens_only_the_project_issue_form_and_encodes_text() {
+        let url = feedback_url("0.1.0-beta.2", "es", "Vídeo & áudio #1", "¿Qué ocurrió?");
+        assert_eq!(
+            url.as_str().split('?').next(),
+            Some("https://github.com/lippdev/PSFlow/issues/new")
+        );
+        let values: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(values["title"], "Vídeo & áudio #1");
+        assert_eq!(
+            values["body"],
+            "¿Qué ocurrió?\n\n\n---\nPSFlow 0.1.0-beta.2 | Windows x64 | es"
+        );
     }
 
     #[test]

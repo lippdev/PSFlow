@@ -2985,6 +2985,16 @@ impl Portal {
                 ))
             },
         );
+        let feedback = Self::setting_row(
+            tr("Feedback"),
+            tr("Review and submit an issue on GitHub with your app version included."),
+        )
+        .child(Self::button(
+            36_031,
+            tr("Give feedback on GitHub"),
+            Action::GithubFeedback,
+            cx,
+        ));
         let consoles_lead = Self::flow_lead(
             tr("Consoles on the network"),
             tr("Select a PlayStation 5 on your local network to pair it."),
@@ -3045,6 +3055,7 @@ impl Portal {
                     .child(console)
                     .child(reset)
                     .child(updates)
+                    .child(feedback)
                     .child(about),
                 split,
                 true,

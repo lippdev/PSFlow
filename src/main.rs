@@ -135,6 +135,7 @@ enum Action {
     Confirm,
     Cancel,
     Update(updates::Command),
+    GithubFeedback,
 }
 
 #[derive(Clone, Copy)]
@@ -775,6 +776,15 @@ impl Portal {
         };
         match action {
             Action::ToggleFg | Action::ChooseSetting(..) | Action::Update(_) => unreachable!(),
+            Action::GithubFeedback => {
+                let url = distribution::feedback_url(
+                    env!("CARGO_PKG_VERSION"),
+                    &i18n::current().code,
+                    tr("PSFlow feedback"),
+                    tr("What happened, and what did you expect?"),
+                );
+                cx.open_url(url.as_str());
+            }
             Action::Language(index) => match i18n::select(&self.language_file, index) {
                 Ok(()) => {
                     self.feedback = None;

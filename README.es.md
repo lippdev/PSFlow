@@ -15,9 +15,11 @@ Juega con tu PlayStation 5 desde un PC Windows a través de la red local. PSFlow
 
 Para probar el reproductor con un archivo, selecciona **Vista general → Probar vídeo local** o ejecuta `psflow.exe --test-video "C:/videos/prueba.mp4"`. Este modo guarda por separado los ajustes de vídeo y los registros. [Guía de reproducción local en inglés](docs/local-playback.md)
 
-## Actualizaciones
+## Actualizaciones y comentarios
 
 Cuando hay una versión nueva, PSFlow muestra un aviso en la pantalla principal. Selecciona **Ver actualización → Descargar actualización** para descargarla desde la aplicación. Cuando quieras instalarla, elige **Instalar y reiniciar**. PSFlow verifica el instalador, vuelve a abrirse y conserva el emparejamiento y los ajustes. También puedes buscar una versión nueva en **Ajustes → Actualizaciones de la aplicación**.
+
+En **Ajustes → Enviar comentarios en GitHub**, el navegador abre un informe con la versión de PSFlow, la plataforma y el idioma de la interfaz. Edita el título y la descripción antes de publicarlo con tu cuenta de GitHub.
 
 ## Durante la partida
 

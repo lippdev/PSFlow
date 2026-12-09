@@ -18,9 +18,11 @@ O aplicativo abre em inglês. Para usar português, abra **Settings → Language
 
 Para conhecer o player com um vídeo do PC, use **Visão geral → Testar vídeo local**. Você também pode executar `psflow.exe --test-video "C:/videos/teste.mp4"`. Esse modo tem preferências e registros próprios. [Teste com vídeo local](docs/teste-local-windows.md)
 
-## Atualizações
+## Atualizações e feedback
 
 Quando há uma versão nova, o launcher mostra um aviso. Selecione **Ver atualização → Baixar atualização** para baixar pelo PSFlow. Quando puder, escolha **Instalar e reiniciar**. O aplicativo verifica o instalador, abre novamente e mantém o vínculo com o console e suas configurações. Você também pode verificar a versão em **Configurações → Atualizações do aplicativo**.
+
+Em **Configurações → Enviar feedback no GitHub**, o navegador abre uma nova issue com a versão do PSFlow, a plataforma e o idioma da interface. Você pode editar o título e a descrição antes de publicar pela sua conta do GitHub.
 
 ## Durante a partida
 
