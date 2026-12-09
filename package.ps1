@@ -32,7 +32,7 @@ foreach ($name in 'nvngx_vsr.dll','nvngx_dlss.dll','nvngx_truehdr.dll') {
 }
 Copy-Item -LiteralPath (Join-Path $RuntimeAssets 'LICENSE'),(Join-Path $RuntimeAssets 'THIRD_PARTY_NOTICES.md') -Destination $Destination -Force
 Get-ChildItem -LiteralPath (Join-Path $RuntimeAssets 'licenses') | Copy-Item -Destination $licenses -Recurse -Force
-foreach ($notice in 'OFL-BricolageGrotesque.txt','OFL-SourceSans3.txt','OFL-JetBrainsMono.txt','LICENSE-Lucide.txt') {
+foreach ($notice in 'OFL-BricolageGrotesque.txt','OFL-Instrument-Sans.txt','OFL-SourceSans3.txt','OFL-JetBrainsMono.txt','LICENSE-Lucide.txt') {
     Copy-Item -LiteralPath (Join-Path $project "assets/$notice") -Destination $licenses -Force
 }
 
