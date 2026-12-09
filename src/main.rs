@@ -2375,6 +2375,10 @@ impl Render for Portal {
     }
 }
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("PSFlow {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // GPUI's DirectComposition surface can cover the native DXGI child.
     // Set the renderer mode before GPUI starts any threads.
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };

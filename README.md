@@ -1,59 +1,74 @@
-﻿# PSFlow
+# PSFlow
 
-Aplicativo de Remote Play do PS5 para Windows x64. A interface é Rust + GPUI. O app busca consoles na rede, faz o pareamento na própria janela e aplica os ajustes de qualidade via D3D12. O perfil do console é criptografado pelo Windows e fica em %LOCALAPPDATA%\PortalPS5.
+Jogue o seu PlayStation 5 no PC por Remote Play. O PSFlow recebe o vídeo pela rede local e usa a GPU do Windows para processar a imagem. Durante a partida, você pode ajustar a super-resolução e acompanhar quanto vídeo está chegando do console.
 
-PSFlow é um projeto derivado de [Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo), de Likely7 e colaboradores. O código do [repositório PSFlow](https://github.com/lippdev/PSFlow) é publicado sob a [GPLv3](LICENSE). Consulte os [créditos e a proveniência](docs/proveniencia.md) para ver as contribuições, revisões e licenças dos componentes reutilizados. Este repositório não publica executável, DLLs, modelos ou runtimes de terceiros.
+[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases) · [Notas da primeira beta](docs/releases/0.1.0-beta.1.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
-## Build e pacote local
+![Tela inicial do PSFlow com o vínculo do PlayStation 5 e os controles de qualidade da imagem](docs/images/visao-geral.png)
 
-A interface precisa de Rust MSVC, do Windows SDK para a camada nativa e de `portal_media.lib`. Defina `PORTAL_NATIVE_DIR` com o diretório que contém essa biblioteca e a DLL correspondente. Execute `cargo build --locked` e, com a DLL e as dependências acessíveis pelo PATH, `cargo test --locked`.
+## Primeira conexão
+
+1. No Windows x64 com GPU e driver compatíveis com Direct3D 12, baixe o ZIP da beta, extraia a pasta inteira e abra `psflow.exe`. Se o Windows informar que falta uma DLL `VCRUNTIME` ou `MSVCP`, instale o [Visual C++ Redistributable x64 da Microsoft](https://learn.microsoft.com/pt-br/cpp/windows/latest-supported-vc-redist).
+2. Conecte o PC e o PS5 à mesma rede. No console, abra **Configurações → Sistema → Uso remoto**, ative o recurso e escolha **Emparelhar dispositivo** para obter o código temporário. [Guia do PlayStation](https://www.playstation.com/pt-br/support/games/remote-play-settings/)
+3. No PSFlow, escolha **Vincular console**. Selecione o PS5 encontrado ou informe o IP. Digite o Account ID da sua conta PSN e os oito dígitos exibidos na TV. Depois do vínculo, use **Conectar**. O Windows protege o perfil salvo em `%LOCALAPPDATA%\PortalPS5`.
+
+Para conhecer o player com um vídeo do PC, use **Visão geral → Testar vídeo local**. Você também pode executar `psflow.exe --test-video "C:/videos/teste.mp4"`. Esse modo tem preferências e registros próprios. [Teste com vídeo local](docs/teste-local-windows.md)
+
+## Durante a partida
+
+| Controle | O que ele faz |
+|---|---|
+| **F10** ou borda esquerda do vídeo | Abre os **Ajustes rápidos**. O alfinete mantém a lateral visível enquanto você joga. |
+| **Transmissão** | Mostra bitrate recebido no último segundo, limite da conexão, FPS recebidos e decodificados e quadros perdidos desde o início da sessão. Alterar o seletor salva o limite para a próxima conexão. |
+| **Conexão instável** | Aparece sobre o vídeo quando há perdas ou interrupções na chegada dos quadros. Desaparece após três segundos de recepção estável. |
+| **F11** | Alterna a tela cheia sem bordas. |
+| **F9** | Volta ao painel com o vídeo em PiP quando a captura externa está desativada. Use **Expandir** para voltar ao player. |
+| **Espaço** | Pausa ou retoma o vídeo quando o motor permite. O quadro atual continua visível durante a pausa. |
+
+Na lateral, **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor e depois o painel.
+
+### Imagem e geração de quadros
+
+O pacote Windows traz o player, a ponte nativa de Remote Play, as bibliotecas de mídia e os shaders. Modos que usam modelos ou runtimes de fabricantes dependem da instalação desses componentes e de uma GPU compatível.
+
+| Ajuste | Onde usar |
+|---|---|
+| Super-resolução e antisserrilhamento | Em **Filtros e Upscale** ou nos **Ajustes rápidos**. Quando a SR é preparada durante uma sessão compatível, o player continua apresentando o vídeo original. |
+| DLSS NR | Na aba **DLSS 5**. O pacote local permite escolher a variante otimizada para RTX 20/30/40 ou a original indicada para RTX 50. |
+| NVIDIA VFG interno | Em **Frame Generation → Interno**. A proteção opcional do HUD trata elementos detectados nos quadros gerados. [Motor, runtimes e verificação de VFG](docs/frame-gen-vfg.md) |
+| Captura Next Boost | Em **Frame Generation → Captura Next Boost**, com o motor externo instalado. O painel oferece multiplicadores de 2× a 6×, proteção do HUD, fila de menor atraso e FPS final. Fixar a lateral conserva as dimensões da captura. [Configuração e medição do Next Boost](docs/frame-gen-next-boost.md) |
+
+<details>
+<summary>Medir a cadência de uma partida</summary>
+
+Em **Ajustes rápidos → Medir cadência · 15 s**, o PSFlow usa ETW para registrar apresentações submetidas ao Windows pelo renderer e pelo Next Boost. **Abrir relatório** leva à pasta com `apresentacoes.csv`, `resumo.csv` e `sessao.log`. O resumo contém mediana, P95 e máximo por processo e janela. O log registra ajustes aplicados, FPS e a superfície de vídeo em `videoHwnd`. A captura sinaliza perdas de eventos ou falta de permissão para rastreamento.
+
+Para comparar duas execuções de DLSS e Next Boost, coloque o `stream.log` e o `frames.log` correspondentes em cada pasta e execute `python scripts/medir-dlss-next-boost.py rodada-A rodada-B`. Use o mesmo clipe, GPU, resolução de saída e multiplicador. As medições de apresentação descrevem a cadência no PC. A latência física do controle requer instrumentação no monitor e no controle. [Protocolo de comparação a 1440p](docs/frame-gen-vfg.md)
+
+</details>
+
+## Desenvolvimento
+
+A interface usa Rust e GPUI. A ponte `portal_media` liga o player ao motor D3D12 em C++, ao Chiaki, ao FFmpeg e ao SDL. O workflow Windows recompila a ponte e os shaders com MSVC. [Receita com as dependências fixadas](docs/frame-gen-vfg.md)
+
+Com `portal_media.lib` e a DLL correspondentes já compiladas, execute em um terminal x64 do Visual Studio:
 
 ```powershell
-./package.ps1 -NativeBuild 'C:/build/portal-native' -RuntimeAssets 'C:/build/media-assets'
+$env:PORTAL_NATIVE_DIR = 'C:/build/portal-native'
+$env:PATH = "$env:PORTAL_NATIVE_DIR;C:/build/media-assets;$env:PATH"
+cargo test --locked --release
+cargo build --locked --release
 ```
 
-O executável fica em `dist/psflow.exe`. Mantenha as DLLs, os shaders e os modelos ao lado dele na estrutura criada pelo script.
+Para montar uma instalação local com os modelos e runtimes que você já possui, use `package.ps1 -NativeBuild 'C:/build/portal-native' -RuntimeAssets 'C:/build/media-assets'`. Acrescente `-NextBoostEngine 'C:/caminho/framegen/engine'` para incluir o gerador externo. O resultado fica em `dist/psflow.exe`. Preserve as DLLs, os modelos e os shaders ao lado dele. [Estrutura dos runtimes locais](docs/frame-gen-vfg.md)
 
-A camada nativa usa Chiaki, FFmpeg, SDL e o motor D3D12 em C++. Para recompilar `portal_media` sem Qt, veja a [receita do motor fixado e do runtime VFG](docs/frame-gen-vfg.md). DLLs, modelos e runtimes são fornecidos localmente. Inclua `runtime/config/ngx-local.json` para o DLSS NR e os runtimes de geração de quadros correspondentes ao pacote local.
+### Testes e releases
 
-Na QA da base herdada, o Remote Play foi verificado com um PS5 já vinculado. A sessão confirmou DLSS NR antes do upscaling, MLAA, XeSS FG 2× e NVIDIA VFG 2× e 4×. O primeiro vínculo com um novo código e o despertar do console em repouso ainda precisam de validação ao vivo.
+- PRs para `develop` e `main` e pushes nas duas branches executam a CI. Linux testa o receptor com dados controlados. Windows executa os testes Rust e nativos, compila em modo release e verifica o executável e a ponte do ZIP.
+- Cada execução guarda os resultados por commit em JSON, JUnit e logs. O resumo no GitHub mostra contagens, falhas, duração e tamanho do pacote. A suíte de medição usa uma captura sintética de 1440p para verificar os cálculos. Desempenho de GPU e comportamento no PS5 são medidos em hardware. [Execuções e artefatos da CI](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml)
+- Abra `feature/<nome>` a partir de `develop` e envie um PR de volta. Para lançar, prepare `release/<versão>` a partir de `develop`, atualize `Cargo.toml`, `Cargo.lock` e `docs/releases/<versão>.md`, integre a preparação em `develop` e abra o PR **develop → main**. Correções urgentes partem de `hotfix/<nome>` e voltam para ambas as branches.
+- Após o merge, a CI testa o commit de `main`. Quando passa, o workflow publica a tag, as notas, o ZIP testado e `SHA256SUMS.txt`. Sufixos como `-beta.1` geram uma pré-release. Um novo push com a mesma versão mantém o download existente. Os commits seguem Conventional Commits. [Workflow de publicação](.github/workflows/release.yml)
 
-Na aba **DLSS 5**, escolha a DLL otimizada para RTX 20, 30 e 40 ou a original do pacote, recomendada para RTX 50. O empacotador espera o arquivo local `nvngx_dlssnr.dll` nas pastas `runtime/experimental/nr-ampere` e `runtime/experimental/nr-original` de RuntimeAssets.
+## Créditos
 
-Em **Frame Generation → Captura Next Boost → Contador de FPS**, o modo detalhado usa o contador do motor. **Somente FPS final** mostra a taxa de saída medida pelo Next Boost, atualizada durante a transmissão.
-
-## Frame Generation por captura (Next Boost)
-
-Para incluir o motor e os pacotes NVIDIA e Intel instalados nessa pasta no pacote local, passe também `-NextBoostEngine 'C:/caminho/framegen/engine'` ao script. O pacote local usa uma cópia do núcleo fornecida por quem o monta. Na aba **Frame Generation**, selecione **Captura Next Boost**, o gerador **Next Boost FG**, **NVIDIA DLSS MFG** ou **Intel XeSS MFG** e o multiplicador de 2× a 6×. Durante o jogo, F11 alterna a tela cheia sem bordas. Encoste o mouse na extremidade esquerda do player para abrir **Ajustes rápidos** e volte ao vídeo para recolher o painel. Em **Frame Gen**, escolha **Desligado** ou um multiplicador. O mesmo painel permite ajustar DLSS 5, antisserrilhamento e super-resolução enquanto a sessão continua. Ao sair da tela de streaming, a captura para. O contador informa as taxas observadas pelo motor. O DLSS NR continua sendo configurado na aba **DLSS 5**.
-
-**F10** abre os Ajustes rápidos pelo teclado; **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor, depois o painel. Ao fixar o painel com Next Boost ativo, ele continua sobreposto e não redimensiona a janela capturada.
-
-Em **Transmissão**, o bitrate mostra quantos megabits de vídeo chegaram do PS5 no último segundo. O painel também mostra o limite usado ao conectar, os FPS recebidos e decodificados e o total de quadros perdidos desde o início da conexão. O seletor **Limite na próxima conexão** permite salvar outro valor enquanto você joga.
-
-Com uma ponte atualizada, **Espaço** ou **Pausar** alterna o estado de reprodução. O quadro fica visível enquanto o motor está pausado. Com uma ponte sem o export `portal_pause` ou durante a captura Next Boost, o controle fica indisponível.
-
-Com uma ponte de vídeo compatível, **F9** volta ao painel com o vídeo em PiP. PiP fica indisponível enquanto o Next Boost está ativo ou iniciando, sem interromper o gerador. Para ativar Next Boost a partir do PiP, escolha **Expandir** e ative o gerador nos ajustes do player.
-
-Com o motor Next Boost compatível, os ajustes de captura também incluem **Proteção do HUD** e **Fila · menor atraso**. Ambos são opcionais e começam desligados. O painel diferencia pedido, confirmação pelo motor e fallback. Veja [como comparar o Frame Gen externo](docs/frame-gen-next-boost.md).
-
-Para testar sem console, use **Visão geral → Testar vídeo local** ou execute `psflow.exe --test-video "C:/videos/teste.mp4"`. O vídeo passa pelo mesmo renderer e pelos mesmos controles de qualidade, com [preferências e log separados do perfil do console](docs/teste-local-windows.md).
-
-Para verificar o NVIDIA VFG, selecione **Frame Generation → Interno → NVIDIA VFG (interno) → 2×**. Em **Ajustes adicionais de Frame Generation**, **Proteção automática do HUD** restaura elementos detectados nos quadros gerados. Depois de começar a reprodução, volte à aba para conferir o que o motor aplicou. Esse gerador não usa a captura Next Boost.
-
-Para testar resets e desvinculação sem alcançar dados reais, veja [a revisão local em um perfil descartável](docs/teste-local-windows.md).
-
-## Fluidez e diagnóstico
-
-Durante o jogo, **Conexão instável** aparece no canto superior esquerdo quando o receptor do PS5 observa perda ou interrupções na chegada do vídeo. O aviso desaparece após três segundos de recepção estável. Nos Ajustes rápidos, o estado da conexão aparece ao lado de **Transmissão**.
-
-Em **Ajustes rápidos**, **Medir cadência · 15 s** registra os intervalos entre apresentações submetidas ao kernel gráfico pelo renderer e pelo motor Next Boost. A captura usa ETW do Windows. O relatório preserva os eventos dos processos do PSFlow e do motor. Uma medição com perdas é identificada como parcial. Se o Windows recusar a permissão de rastreamento, o painel informa e o streaming continua.
-
-**Abrir relatório** abre a pasta da medição. `apresentacoes.csv` preserva o horário UTC em microssegundos Unix e o intervalo de cada chamada. `resumo.csv` agrupa mediana, P95 e máximo por processo e janela de destino. O campo `videoHwnd` identifica a superfície de vídeo entre as janelas do renderer. `sessao.log` usa UTC e registra a superfície de vídeo, ajustes, confirmações, FPS do motor e tempos de processamento. Durante Remote Play, `ratesReady=true` identifica amostras válidas de recepção e decodificação. A medição descreve submissões ao Windows; medir a latência do controle e a exibição física requer instrumentação separada.
-
-## Git Flow
-
-- `main` começa com o código-fonte inicial; isso não indica a existência de uma release ou instalador.
-- Use `develop` para integrar as atualizações do dia a dia. Abra uma branch `feature/<nome>` a partir dela, publique a branch no GitHub e envie o PR de volta para `develop`.
-- Abra `release/<versão>` a partir de `develop` para preparar uma versão. Para uma correção urgente em produção, abra `hotfix/<nome>` a partir de `main`. Integre ambas em `main` e `develop`.
-- Registre cada atualização verificada em um commit convencional, como `feat(discovery): detect consoles on the LAN`. Os PRs incluem resumo, mudanças, verificação e documentação.
-- Antes do push, aplique a skill [ship do LippStack](https://github.com/lippdev/lippstack) para revisar o diff, executar os testes e validar o build.
+PSFlow deriva de **Veyra-NRVideo**, de Likely7 e colaboradores. Chiaki fornece o protocolo de Remote Play. O código do PSFlow é publicado sob a GPLv3. Os componentes distribuídos conservam seus avisos e licenças. [Proveniência e fontes correspondentes](docs/proveniencia.md) · [Licença do PSFlow](LICENSE)

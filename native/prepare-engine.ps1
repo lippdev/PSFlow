@@ -33,7 +33,7 @@ try {
 } finally {
     $zip.Dispose()
 }
-foreach ($patch in 'remote-vfg.patch', 'remote-sr.patch') {
+foreach ($patch in 'remote-vfg.patch', 'remote-sr.patch', 'remoteplay-portability.patch') {
     git -C $engine apply --whitespace=error (Join-Path $PSScriptRoot $patch)
     if ($LASTEXITCODE) { throw "Falha ao aplicar $patch ao motor." }
 }
