@@ -1,0 +1,77 @@
+--- a/src/engine/EngineController.cpp
++++ b/src/engine/EngineController.cpp
+@@ -1314,9 +1314,11 @@
+                 if(fsrMaxGeneratedFramesCap_>0)veyra::log::info("settings",std::format("fsr capability: generatedPerPresent={} => maxMultiplier={}",fsrMaxGeneratedFramesCap_,fsrMaxGeneratedFramesCap_+1));
+             };
+             const auto initialRequested=options.snapshot();
+-            // Only local screen/card capture opens with a provisional graph.
+-            // The source, audio and normal live scheduler are shared by both.
+-            bool captureStarting=(isScreen||physicalCapture)&&!RecentGraphCache::effectsOff(gd)&&
++            // Local replay exercises the same live presentation path without contacting a PS5.
++            const bool remoteVideo=isRemote||(options.captureReplayForTest&&!testReplayAsCard);
++            const bool remoteSrPreparation=remoteVideo&&ring.queue()->GetDesc().Type==D3D12_COMMAND_LIST_TYPE_DIRECT;
++            bool captureStarting=(isScreen||physicalCapture||(remoteSrPreparation&&gd.enableSr&&!gd.enableNr&&!gd.enableFg))&&
++                !RecentGraphCache::effectsOff(gd)&&
+                 ring.queue()->GetDesc().Type==D3D12_COMMAND_LIST_TYPE_DIRECT;
+             int64_t rawFirstPresent=0,lastRawPresent=0;
+             uint64_t firstEnhancedRevision=0;
+@@ -2554,6 +2556,21 @@
+                     drainLivePresentation();
+                     if(graph->hdrOutput()){auto hdrPath=std::filesystem::path(save);hdrPath.replace_extension(L".jxr");if(sink::saveHdrScreenshot(hdrPath.wstring(),ctx,ring,graph->videoFrameResource(out.videoSlot)))saved(hdrPath.wstring(),L"HDR截图已保存："+hdrPath.wstring());else status(L"HDR截图保存失败，请查看日志",false);}else if(!sink::readRgba8(ctx,ring,graph->videoFrameResource(out.videoSlot),result)||!sink::saveImage(save,result,e==L".jpg"||e==L".jpeg",isImage?sink::ImageAlpha::Preserve:sink::ImageAlpha::Opaque))status(L"保存失败（目标文件可能已存在），播放已保留",false);else{saved(save,L"图片已保存："+save);veyra::log::info("image-save",std::format("saved extent={}x{} revision={}",gd.workWidth,gd.workHeight,options.settings.revision));}}
+                     catch(const std::exception& e){veyra::log::warn("image-save",std::format("save exception; retaining session: {}",e.what()));status(L"保存异常，播放已保留；可再次保存",false);}}
++                // Keep consuming and presenting remote frames while the SR provider starts.
++                // Only a graph with no active processing can share this device's core with the worker.
++                if(remoteSrPreparation&&!paused_&&!captureStarting&&
++                   requested.revision!=options.settings.revision&&requested.sr&&!requested.nr&&requested.multiplier==1&&
++                   RecentGraphCache::effectsOff(gd)){
++                    if(retiredCapturePreview||capturePreparation.pending()){
++                        // Allow the previous worker to retire before admitting the next SR request.
++                        requested=options.snapshot();requestedOrder=options.nodeOrder;
++                    }else{
++                        captureStarting=true;
++                        rawFirstPresent=lastRawPresent=0;firstEnhancedRevision=0;rawSurfaceRevealed=false;
++                        startupFallback.reset();startupWarning.clear();startupFailures=0;
++                        std::lock_guard lock(mutex_);snapshot_.captureEnhancementLoading=true;snapshot_.applying=true;
++                    }
++                }
+                 if(captureStarting||capturePreparation.pending()){
+                     // Audio settings may be edited while the model is loading.
+                     // Route the video request to the background graph below,
+--- a/src/engine/VideoPresenter.cpp
++++ b/src/engine/VideoPresenter.cpp
+@@ -288,6 +288,7 @@
+     // stretch current buffers there instead of repeatedly draining the GPU
+     // and rebuilding provider resources at monitor/DPI boundaries.
+     const bool windowChanging=GetPropW(window_,L"Veyra.InteractiveMove")||GetPropW(window_,L"Veyra.DpiTransition");
++    const auto windowStateRead=std::chrono::steady_clock::now();
+     view=filmPixelAlignedView(window_,rc.right,rc.bottom,graph.workWidth(),graph.workHeight(),view);
+     float widthRatio=view.adaptiveWidthRatio(float(rc.right),float(rc.bottom),float(graph.workWidth()),float(graph.workHeight()));
+     if(widthRatio!=1.0f&&!ensureAdaptivePasses(ctx,graph)){view.mode=0;widthRatio=1.0f;}
+@@ -382,9 +383,11 @@
+     // line per frame pair for the length of a film. It also records the switch
+     // itself, so "RPU present but the setting did not arrive" is diagnosable.
+     const bool traceDovi=latestDovi_.valid&&std::getenv("VEYRA_DOVI_TRACE")!=nullptr;
++    const auto viewPrepared=std::chrono::steady_clock::now();
+     const RetainedFrame retained{graph.presentationReadyFenceObject(slot,generated),graph.presentationReadyFence(slot,generated),
+         slot,unsigned(rc.right),unsigned(rc.bottom),generated,referencesValid,baseReference,IsWindowVisible(window_)!=FALSE,
+         comparison,split,view,identity,MonitorFromWindow(window_,MONITOR_DEFAULTTONEAREST),graph.hdrOutput()?effective:HdrCurveSettings{},frameStatsCorner_};
++    const auto surfaceRead=std::chrono::steady_clock::now();
+     // Pausing keeps the last flip-model buffer visible. Re-submit only when
+     // its producer fence, view, comparison, visibility, monitor or size changes.
+     // Deferred resize must keep polling until the actual buffers match.
+@@ -762,11 +765,13 @@
+                 tearingDetector_.samples(), scanout.p50Ms, scanout.compositionMode));
+         }
+         const auto& timing=sink_.lastPresentTiming();
+-        veyra::log::info("present-cost",std::format("generated={} totalMs={:.3f} recordSubmitMs={:.3f} slotWaitMs={:.3f} dxgiMs={:.3f} slow={} source={} epoch={} backend={} resized={} resizeMs={:.3f} beginMs={:.3f} commandsMs={:.3f} beforeMs={:.3f} presentCallMs={:.3f} bufferMs={:.3f} afterMs={:.3f} hr=0x{:X}",generated,
++        veyra::log::info("present-cost",std::format("generated={} totalMs={:.3f} recordSubmitMs={:.3f} slotWaitMs={:.3f} dxgiMs={:.3f} slow={} source={} epoch={} backend={} resized={} resizeMs={:.3f} beginMs={:.3f} commandsMs={:.3f} beforeMs={:.3f} presentCallMs={:.3f} bufferMs={:.3f} afterMs={:.3f} hr=0x{:X} sr={} clientMs={:.3f} windowStateMs={:.3f} viewHdrMs={:.3f} surfaceStateMs={:.3f} resizeMetadataMs={:.3f}",generated,
+             std::chrono::duration<double,std::milli>(presentEnd-presentStart).count(),
+             std::chrono::duration<double,std::milli>(dxgiStart-presentStart).count(),ring.cpuWaitMilliseconds()-slotWaitStart,
+             ms(presentEnd-dxgiStart),slow,identity.sourceFrameId,identity.epoch,sink_.xess()?"XeSS":"DXGI",resized,
+-            ms(resizeEnd-presentStart),ms(beginEnd-resizeEnd),ms(dxgiStart-beginEnd),timing.beforeMs,timing.callMs,timing.bufferMs,timing.afterMs,unsigned(timing.result)));
++            ms(resizeEnd-presentStart),ms(beginEnd-resizeEnd),ms(dxgiStart-beginEnd),timing.beforeMs,timing.callMs,timing.bufferMs,timing.afterMs,unsigned(timing.result),
++            graph.srEnabled(),ms(now-presentStart),ms(windowStateRead-now),ms(viewPrepared-windowStateRead),
++            ms(surfaceRead-viewPrepared),ms(resizeEnd-surfaceRead)));
+     }
+     xessFailed_=sink_.xessFailed();if(presented)retainedFrame_=retained;return presented;
+ }

@@ -10,7 +10,6 @@ use std::{
 };
 
 const TOGGLE: Duration = Duration::from_millis(120);
-const NAV: Duration = Duration::from_millis(180);
 const DRAWER: Duration = Duration::from_millis(240);
 const POPUP: Duration = Duration::from_millis(180);
 const CONTENT: Duration = Duration::from_millis(240);
@@ -400,7 +399,6 @@ pub(super) struct Motion {
     pointer: bool,
     active: Cell<bool>,
     content: Tween,
-    nav: [Option<Tween>; 2],
     switches: RefCell<BTreeMap<usize, Tween>>,
 }
 
@@ -413,7 +411,6 @@ impl Default for Motion {
             pointer: false,
             active: Cell::new(false),
             content: Tween::at(1., now),
-            nav: [None; 2],
             switches: RefCell::default(),
         }
     }
@@ -434,7 +431,6 @@ impl Motion {
         self.active.set(false);
         if !enabled {
             self.content = Tween::at(1., self.now);
-            self.nav = [None; 2];
             self.switches.get_mut().clear();
         }
     }
@@ -456,7 +452,7 @@ impl Motion {
     }
 
     pub(super) fn enter_content(&mut self, session: bool) {
-        self.content = self.entrance(self.content, 0.88, CONTENT, session || self.pointer);
+        self.content = self.entrance(self.content, 0., CONTENT, session || self.pointer);
     }
 
     fn sample(&self, value: Tween, duration: Duration) -> f32 {
@@ -466,21 +462,13 @@ impl Motion {
         value.value(self.now, duration)
     }
 
-    pub(super) fn content_opacity(&self) -> f32 {
-        self.sample(self.content, CONTENT)
-    }
-
-    pub(super) fn nav_marker(&mut self, rail: usize, target: Option<f32>) -> Option<Pixels> {
-        self.nav[rail] = target.map(|target| {
-            let mut marker = self.nav[rail].unwrap_or_else(|| Tween::at(target, self.now));
-            if self.enabled && self.pointer {
-                marker.retarget(target, self.now, NAV);
-                marker
-            } else {
-                Tween::at(target, self.now)
-            }
-        });
-        self.nav[rail].map(|marker| px(self.sample(marker, NAV)))
+    pub(super) fn content_entrance(&self, stream: bool) -> (Pixels, f32) {
+        let remaining = 1. - self.sample(self.content, CONTENT);
+        if stream {
+            (px(0.), 1. - 0.12 * remaining)
+        } else {
+            (px(14. * remaining), 1. - 0.46 * remaining)
+        }
     }
 
     pub(super) fn toggle_offset(&self, id: usize, enabled: bool) -> Pixels {
@@ -509,16 +497,16 @@ mod tests {
     #[test]
     fn retargeting_in_both_directions_starts_at_the_painted_position() {
         let start = Instant::now();
-        let halfway = start + NAV / 2;
+        let halfway = start + TOGGLE / 2;
         let mut value = Tween::at(0., start);
-        value.retarget(41., start, NAV);
-        let painted = value.value(halfway, NAV);
+        value.retarget(41., start, TOGGLE);
+        let painted = value.value(halfway, TOGGLE);
         assert!((0. ..41.).contains(&painted));
-        value.retarget(0., halfway, NAV);
-        assert_eq!(value.value(halfway, NAV), painted);
-        let finish = halfway + NAV;
-        assert_eq!(value.value(finish, NAV), 0.);
-        assert!(!value.active(finish, NAV));
+        value.retarget(0., halfway, TOGGLE);
+        assert_eq!(value.value(halfway, TOGGLE), painted);
+        let finish = halfway + TOGGLE;
+        assert_eq!(value.value(finish, TOGGLE), 0.);
+        assert!(!value.active(finish, TOGGLE));
     }
 
     #[test]
@@ -526,7 +514,7 @@ mod tests {
         let mut motion = Motion::default();
         motion.begin(true);
         motion.enter_content(false);
-        assert_eq!(motion.content_opacity(), 1.);
+        assert_eq!(motion.content_entrance(false), (px(0.), 1.));
         assert_eq!(motion.toggle_offset(7, false), px(0.));
         motion.input(true);
         assert_eq!(motion.toggle_offset(7, true), px(0.));
@@ -534,6 +522,28 @@ mod tests {
         motion.begin(false);
         assert_eq!(motion.toggle_offset(7, true), px(18.));
         assert!(!motion.pending());
+    }
+
+    #[test]
+    fn page_entrance_settles_and_quick_navigation_continues_from_the_current_position() {
+        let mut motion = Motion::default();
+        motion.begin(true);
+        motion.input(true);
+        motion.enter_content(false);
+        let (start, alpha) = motion.content_entrance(false);
+        assert_eq!(start, px(14.));
+        assert!(alpha < 0.6);
+        motion.now += CONTENT / 4;
+        let midway = motion.content_entrance(false);
+        assert!(midway.0 < start && midway.0 > px(0.) && midway.1 > alpha);
+        motion.enter_content(false);
+        assert_eq!(motion.content_entrance(false), midway);
+        assert_eq!(motion.content_entrance(true).0, px(0.));
+        motion.now += CONTENT;
+        assert_eq!(motion.content_entrance(false), (px(0.), 1.));
+        motion.enter_content(false);
+        motion.begin(false);
+        assert_eq!(motion.content_entrance(false), (px(0.), 1.));
     }
 
     #[test]

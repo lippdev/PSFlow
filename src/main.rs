@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod cadence;
 mod chrome;
+mod connection_wave;
 mod discovery;
 mod next_boost_fg;
 mod pairing;
@@ -12,24 +13,25 @@ mod typography;
 
 use typography::TrackedText;
 
-const BACKGROUND: u32 = 0x0e0f11;
-const PANEL: u32 = 0x18191d;
-const TEXT: u32 = 0xf5f5f7;
-const MUTED: u32 = 0x9b9da6;
+const BACKGROUND: u32 = 0x0e1011;
+const PANEL: u32 = 0x191b1d;
+const TEXT: u32 = 0xf5f4f1;
+const MUTED: u32 = 0xabaeb4;
 const SUBTLE: u32 = 0x8b8d96;
-const BUTTON: u32 = 0x1c1e23;
-const BUTTON_HOVER: u32 = 0x262830;
-const ACCENT: u32 = 0xffffff;
-const ACCENT_HOVER: u32 = 0xe4e5ea;
-const BORDER: u32 = 0x26282f;
+const BUTTON: u32 = 0x222528;
+const BUTTON_HOVER: u32 = 0x303238;
+const ACCENT: u32 = 0xbfa5ff;
+const ACCENT_HOVER: u32 = 0xd5c3ff;
+const BORDER: u32 = 0x37393e;
 const CONTROL_BORDER: u32 = 0x3a3d46;
-const FOCUS: u32 = 0xffffff;
+const FOCUS: u32 = ACCENT;
 const QUICK_WIDTH: i32 = 352;
 const COMPACT_SIDEBAR: f32 = 232.;
 const DESKTOP_SIDEBAR: f32 = 252.;
 const EDGE: i32 = 14;
 const DISPLAY_FONT: &str = "PSFlow Bricolage";
 const BODY_FONT: &str = "PSFlow Source Sans";
+const MONO_FONT: &str = "JetBrains Mono";
 const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
@@ -135,6 +137,7 @@ enum Confirmation {
 }
 
 struct Portal {
+    connection_wave: Entity<connection_wave::ConnectionWave>,
     next_boost_fg: next_boost_fg::NextBoostFg,
     media: Rc<Media>,
     local_preview: bool,
@@ -151,6 +154,9 @@ struct Portal {
     fullscreen: bool,
     feedback: Option<(usize, std::time::Instant)>,
     feedback_text: String,
+    connection_unstable: bool,
+    reception_reader: Option<player::ReadReception>,
+    reception: Option<player::ReceptionStats>,
     capturing: bool,
     report: Option<PathBuf>,
     capture_message: String,
@@ -180,6 +186,7 @@ struct Portal {
     pair_step: PairStep,
     pair_help_open: bool,
     fields: Vec<quality::Field>,
+    next_boost_option_indices: [usize; 7],
     values: Vec<f32>,
     page: Page,
     inputs: [String; 3],
@@ -289,6 +296,16 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
+        let next_boost_option_indices = [
+            "finalFpsOnly",
+            "nextBoostHud",
+            "nextBoostLowDelay",
+            "sr",
+            "videoSrQuality",
+            "srTarget",
+            "srMotion",
+        ]
+        .map(|path| fields.iter().position(|f| f.path == path).unwrap());
         let panel_stage = player::panel_stage();
         cx.spawn(async move |this, cx| {
             loop {
@@ -299,6 +316,7 @@ impl Portal {
                     .update(cx, |p, cx| {
                         if !p.media.0.is_null() {
                             let playing = p.presentation == Presentation::Player
+                                && !p.connection_wave.read(cx).phase.confirming()
                                 && p.presentation.shows_video(p.status);
                             if playing {
                                 let x = unsafe { portal_pointer_x(p.media.0) };
@@ -348,20 +366,31 @@ impl Portal {
                             }
                             let drawer_width = p.quick_motion.width(std::time::Instant::now());
                             let drawer_visible = p.quick_open || drawer_width > 0;
+                            let warning = p.connection_unstable
+                                && (playing
+                                    || (p.presentation == Presentation::Pip
+                                        && p.pip_rect.is_some()))
+                                && !p.modal_open();
+                            let feedback = playing
+                                && (!p.feedback_text.is_empty()
+                                    || p.next_boost_fg.final_fps.is_some());
                             let panel = (
                                 Rc::clone(&p.media),
-                                playing
-                                    && (drawer_visible
-                                        || !p.feedback_text.is_empty()
-                                        || p.next_boost_fg.final_fps.is_some()),
+                                (playing && drawer_visible) || warning || feedback,
                                 if drawer_visible {
                                     drawer_width.max(1)
+                                } else if warning && p.feedback_text.is_empty() {
+                                    158
                                 } else if p.feedback_text.is_empty() {
                                     100
                                 } else {
                                     QUICK_WIDTH
                                 },
-                                if drawer_visible { 0 } else { 48 },
+                                if drawer_visible {
+                                    0
+                                } else {
+                                    i32::from(warning) * 38 + i32::from(feedback) * 48
+                                },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
                                 p.player_rect.is_some(),
                             );
@@ -400,10 +429,50 @@ impl Portal {
                                 }
                             };
                             let native_fg_active = state & (1 << 22) != 0;
-                            let effects = state >> 8;
+                            let connection_unstable = state & (1 << 28) != 0;
+                            if connection_unstable != p.connection_unstable {
+                                p.connection_unstable = connection_unstable;
+                                cx.notify();
+                            }
+                            let effects = (state & 0x0fff_ff00) >> 8;
+                            let reception_updated = state & (1 << 29) != 0;
                             let state = state & 0xff;
+                            if reception_updated || (state != 2 && p.reception.is_some()) {
+                                let sample = if state == 2 && !p.local_preview {
+                                    p.reception_reader.and_then(|read| {
+                                        let mut sample = player::ReceptionStats::default();
+                                        unsafe { read(p.media.0, &mut sample) }.then_some(sample)
+                                    })
+                                } else {
+                                    None
+                                };
+                                if p.reception != sample {
+                                    p.reception = sample;
+                                    if p.quick_open {
+                                        cx.notify();
+                                    }
+                                }
+                            }
+                            let phase = p.connection_wave.read(cx).phase;
+                            if state != p.status || phase.confirming() {
+                                let next =
+                                    if !p.local_preview && p.presentation == Presentation::Player {
+                                        phase.observe(
+                                            state,
+                                            std::time::Instant::now(),
+                                            chrome::animations_enabled(),
+                                        )
+                                    } else {
+                                        connection_wave::Phase::Ready
+                                    };
+                                connection_wave::ConnectionWave::set(&p.connection_wave, next, cx);
+                                if phase.confirming() != next.confirming() {
+                                    cx.notify();
+                                }
+                            }
                             let backend = p.values[backend_index] as u32;
-                            let wanted = if p.presentation.opens_capture(state)
+                            let wanted = if playing
+                                && p.presentation.opens_capture(state)
                                 && p.status == 2
                                 && effects & 15 <= 1
                                 && !native_fg_active
@@ -420,7 +489,7 @@ impl Portal {
                             } else {
                                 0
                             };
-                            let options = p.next_boost_options();
+                            let options = p.next_boost_options(backend);
                             if p.next_boost_fg.tick(
                                 &root,
                                 hwnd,
@@ -498,6 +567,7 @@ impl Portal {
         })
         .detach();
         let mut portal = Self {
+            connection_wave: cx.new(|_| connection_wave::ConnectionWave::new()),
             next_boost_fg: Default::default(),
             media: Rc::new(media),
             local_preview: preview.is_some(),
@@ -518,6 +588,9 @@ impl Portal {
             fullscreen: false,
             feedback: None,
             feedback_text: String::new(),
+            connection_unstable: false,
+            reception_reader: player::reception_reader(),
+            reception: None,
             capturing: false,
             report: None,
             capture_message: String::new(),
@@ -547,6 +620,7 @@ impl Portal {
             pair_step: PairStep::Search,
             pair_help_open: false,
             fields,
+            next_boost_option_indices,
             values,
             page: if preview.is_some() {
                 Page::Stream
@@ -875,6 +949,13 @@ impl Portal {
                     self.quality_query.clear();
                 }
                 if page == Page::Stream {
+                    if self.status == 1 && !self.local_preview {
+                        connection_wave::ConnectionWave::set(
+                            &self.connection_wave,
+                            connection_wave::Phase::Loading,
+                            cx,
+                        );
+                    }
                     if self.presentation == Presentation::Pip {
                         session_event("presentation=player");
                     }
@@ -882,6 +963,11 @@ impl Portal {
                     self.pip_rect = None;
                 } else if self.presentation == Presentation::Player && self.page == Page::Stream {
                     self.presentation = Presentation::Hidden;
+                    connection_wave::ConnectionWave::set(
+                        &self.connection_wave,
+                        connection_wave::Phase::Ready,
+                        cx,
+                    );
                 }
                 if page == Page::Session && self.page.is_dialog() {
                     self.inputs[2].clear();
@@ -1012,13 +1098,27 @@ impl Portal {
                     self.page = Page::Stream;
                     self.presentation = Presentation::Player;
                     self.status = 1;
+                    self.local_preview = false;
+                    connection_wave::ConnectionWave::set(
+                        &self.connection_wave,
+                        connection_wave::Phase::Loading,
+                        cx,
+                    );
                 }
             }
             Action::Stop => {
+                if self.page == Page::Stream && self.status == 1 {
+                    self.page = Page::Session;
+                }
                 if w.is_fullscreen() {
                     w.toggle_fullscreen();
                 }
                 unsafe { portal_stop(self.media.0) }
+                connection_wave::ConnectionWave::set(
+                    &self.connection_wave,
+                    connection_wave::Phase::Ready,
+                    cx,
+                );
                 self.presentation = Presentation::Hidden;
                 self.pip_rect = None;
             }
@@ -1211,19 +1311,16 @@ impl Portal {
         } else {
             0
         };
-        self.next_boost_fg.blocks_pip(
-            wanted,
-            backend,
-            self.next_boost_options(),
-            wanted > 0 && next_boost_fg::runtime(backend).is_ok(),
-        )
+        self.next_boost_fg
+            .blocks_pip(wanted, backend, self.next_boost_options(backend), || {
+                next_boost_fg::runtime(backend).is_ok()
+            })
     }
-    fn next_boost_options(&self) -> next_boost_fg::Options {
-        next_boost_fg::Options {
-            final_only: self.setting_value("finalFpsOnly") > 0.,
-            hud: self.setting_value("nextBoostHud") > 0.,
-            low_delay: self.setting_value("nextBoostLowDelay") > 0.,
-        }
+    fn next_boost_options(&self, backend: u32) -> next_boost_fg::Options {
+        next_boost_fg::Options::from_settings(
+            backend,
+            self.next_boost_option_indices.map(|i| self.values[i]),
+        )
     }
     fn dialog_fields(&self) -> &'static [usize] {
         if self.page == Page::Login {
@@ -1372,6 +1469,9 @@ impl Portal {
     }
 
     fn input(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connection_wave.read(cx).phase.confirming() {
+            return;
+        }
         self.chrome.input(false);
         let k = &e.keystroke;
         if self.menu_input(e, window, cx) {
@@ -2000,12 +2100,19 @@ impl Render for Portal {
                 .font(typography::body_font())
                 .text_size(px(16.))
                 .line_height(relative(1.5))
-                .bg(rgb(PANEL))
+                .bg(rgb(if !drawer_visible && self.connection_unstable {
+                    0x191b1d
+                } else {
+                    PANEL
+                }))
                 .relative()
                 .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
                 .when(drawer_visible, |d| d.child(self.quick_panel(cx)))
+                .when(!drawer_visible && self.connection_unstable, |d| {
+                    d.child(Self::connection_warning())
+                })
                 .when(
                     !drawer_visible
                         && (!self.feedback_text.is_empty()
@@ -2042,7 +2149,8 @@ impl Render for Portal {
         } else {
             self.page
         };
-        let player = page == Page::Stream && matches!(self.status, 2..=3);
+        let confirming = self.connection_wave.read(cx).phase.confirming();
+        let player = page == Page::Stream && !confirming && matches!(self.status, 2..=3);
         self.chrome.begin(!player && chrome::animations_enabled());
         let session = self.session_chrome.observe(self.status);
         let session_changed = self.session_chrome != session;
@@ -2079,9 +2187,8 @@ impl Render for Portal {
             && self.next_boost_fg.pid().is_none())
         .then(|| PipRect::for_player(width as i32, height as i32))
         .flatten();
-        let waiting = page == Page::Stream && self.status == 1;
+        let waiting = page == Page::Stream && (self.status == 1 || confirming);
         let compact = width <= 1140.;
-        let split = width >= 820.;
         let sidebar_width = if compact {
             COMPACT_SIDEBAR
         } else {
@@ -2094,6 +2201,7 @@ impl Render for Portal {
         };
         let workspace_width = width - if player { 0. } else { sidebar_width };
         let gutter = inset + ((workspace_width - 1040.) / 2.).max(0.);
+        let split = workspace_width - 2. * gutter >= 640.;
         let mut col = div()
             .id(("content", page as usize))
             .min_w_0()
@@ -2111,7 +2219,15 @@ impl Render for Portal {
             .px(px(gutter))
             .pt(px(if compact || height <= 740. { 24. } else { 40. }))
             .pb(px(if compact || height <= 740. { 32. } else { 48. }));
-        let (title, intro) = match page {
+        let show_overview_header = waiting
+            || (page == Page::Stream
+                && !live
+                && (self.local_preview || session != chrome::Session::Failed));
+        let (title, intro) = match if show_overview_header {
+            Page::Session
+        } else {
+            page
+        } {
             Page::Session => (
                 "Remote Play.",
                 "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
@@ -2167,17 +2283,14 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .child(self.console_card(width, compact, height <= 740., cx))
+                        .child(self.console_card(width, split, cx))
                         .child(self.streaming_card(split, compact, cx))
                         .child(self.overview_footer(cx)),
                 );
             }
             Page::Stream => {
                 if waiting {
-                    col = col
-                        .items_center()
-                        .justify_center()
-                        .child(self.connection_wait(session, cx));
+                    col = col.child(self.connection_wait(session, confirming, cx));
                 } else if !live {
                     if !self.local_preview && session == chrome::Session::Failed {
                         col = col.child(self.page_header(
@@ -2190,7 +2303,7 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(width, compact, height <= 740., cx))
+                        .child(self.console_card(width, split, cx))
                         .child(self.streaming_card(split, compact, cx))
                         .child(self.overview_footer(cx));
                 }
@@ -2220,8 +2333,9 @@ impl Render for Portal {
             }
             Page::Quality => col = col.child(self.filters_page(split, cx)),
             Page::Dlss => col = col.child(self.dlss_page(split, cx)),
-            Page::FrameGen => col = col.child(self.fg_page(split, cx)),
+            Page::FrameGen => col = col.child(self.fg_page(cx)),
         }
+        let (offset, opacity) = self.chrome.content_entrance(page == Page::Stream);
         let root = div()
             .relative()
             .track_focus(&self.focus)
@@ -2236,10 +2350,14 @@ impl Render for Portal {
                 div()
                     .size_full()
                     .flex()
-                    .when(!player && !waiting, |row| {
-                        row.child(self.navigation(page, compact, cx))
+                    .when(!player, |row| {
+                        row.child(self.navigation(
+                            if waiting { Page::Session } else { page },
+                            compact,
+                            cx,
+                        ))
                     })
-                    .child(col.opacity(self.chrome.content_opacity())),
+                    .child(col.relative().top(offset).opacity(opacity)),
             )
             .when(self.player_rect.is_some(), |root| {
                 root.child(self.playback_chrome(cx))
@@ -2257,28 +2375,15 @@ impl Render for Portal {
     }
 }
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("PSFlow {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // GPUI's DirectComposition surface can cover the native DXGI child.
     // Set the renderer mode before GPUI starts any threads.
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     Application::new().with_assets(dashboard::Assets).run(|cx| {
-        cx.text_system()
-            .add_fonts(vec![
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-400.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-700.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-520.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-560.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-620.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-650.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-660.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/SourceSans3-680.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-700.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-740.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-780.ttf")),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-800.ttf")),
-            ])
-            .expect("carregar fontes do PSFlow");
+        typography::register_fonts(cx.text_system());
 
         let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
         let main = cx

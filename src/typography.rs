@@ -1,5 +1,28 @@
 use gpui::{prelude::*, *};
+use std::borrow::Cow;
 use std::sync::Arc;
+
+pub(super) fn register_fonts(text_system: &TextSystem) {
+    text_system
+        .add_fonts(vec![
+            Cow::Borrowed(include_bytes!("../assets/JetBrainsMono-Regular.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-400.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-500.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-600.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-700.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-520.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-560.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-620.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-650.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-660.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/SourceSans3-680.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-700.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-740.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-780.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/BricolageGrotesque-800.ttf")),
+        ])
+        .expect("carregar fontes do PSFlow");
+}
 
 pub(super) fn body_font() -> Font {
     Font {
@@ -115,5 +138,97 @@ impl Element for TrackedText {
             self.text
                 .paint(id, inspector_id, bounds, layout, &mut (), window, cx);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::register_fonts;
+    use gpui::{
+        AppContext, Application, EmptyView, Font, FontWeight, TextRun, WindowOptions, font, px, rgb,
+    };
+
+    #[test]
+    fn native_titles_and_technical_values_use_their_embedded_fonts() {
+        Application::headless().run(|cx| {
+            register_fonts(cx.text_system());
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| EmptyView),
+                )
+                .unwrap();
+
+            window
+                .update(cx, |_, window, _| {
+                    let text_system = window.text_system();
+                    assert!(
+                        text_system
+                            .all_font_names()
+                            .iter()
+                            .any(|family| family == crate::DISPLAY_FONT),
+                        "DirectWrite did not register the Bricolage family under the name used by PSFlow"
+                    );
+                    let title = "Ajustes rápidos";
+                    let mono = font(crate::MONO_FONT);
+                    assert!(text_system.all_font_names().iter().any(|family| family == crate::MONO_FONT));
+                    let value = "100 Mbps";
+                    let mono_line = text_system.shape_line(
+                        value.into(),
+                        px(13.),
+                        &[TextRun {
+                            len: value.len(),
+                            font: mono.clone(),
+                            color: rgb(0xffffff).into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    let mono_id = text_system.resolve_font(&mono);
+                    assert_ne!(mono_id, text_system.resolve_font(&font(".SystemUIFont")));
+                    assert!(!mono_line.runs.is_empty() && mono_line.runs.iter().all(|run| run.font_id == mono_id));
+                    for weight in [700., 740., 780., 800.] {
+                        let weight = FontWeight(weight);
+                        let display = Font {
+                            weight,
+                            ..font(crate::DISPLAY_FONT)
+                        };
+                        let fallback = Font {
+                            weight,
+                            ..font(".SystemUIFont")
+                        };
+                        let shaped = text_system.shape_line(
+                            title.into(),
+                            px(39.),
+                            &[TextRun {
+                                len: title.len(),
+                                font: display.clone(),
+                                color: rgb(0xffffff).into(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }],
+                            None,
+                        );
+                        let display_id = text_system.resolve_font(&display);
+                        let fallback_id = text_system.resolve_font(&fallback);
+                        assert!(
+                            !shaped.runs.is_empty()
+                                && shaped.runs.iter().all(|run| {
+                                    run.font_id == display_id && run.font_id != fallback_id
+                                }),
+                            "DirectWrite did not use Bricolage for weight {weight:?}"
+                        );
+                    }
+                })
+                .unwrap();
+            cx.quit();
+        });
     }
 }

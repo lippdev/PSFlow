@@ -48,6 +48,19 @@ mod tests {
     }
 
     #[test]
+    fn receiver_rates_and_session_totals_are_readable_in_portuguese() {
+        assert_eq!(mbps(0), "0,0");
+        assert_eq!(mbps(8), "< 0,1");
+        assert_eq!(mbps(50_000), "0,1");
+        assert_eq!(mbps(2_268_700), "2,3");
+        assert_eq!(mbps(99_999_992), "100,0");
+        assert_eq!(frame_count(0), "0");
+        assert_eq!(frame_count(999), "999");
+        assert_eq!(frame_count(1299), "1.299");
+        assert_eq!(frame_count(u64::MAX), "18.446.744.073.709.551.615");
+    }
+
+    #[test]
     fn pip_is_opt_in_and_never_requests_an_external_capture() {
         let player = Presentation::Player;
         assert_eq!(player.enter_pip(false, 2), player);
@@ -125,6 +138,35 @@ pub(super) fn return_panel_focus(panel: isize, owner: isize) {
 pub(super) type PipTick = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, bool) -> i32;
 pub(super) type PlaybackPause = unsafe extern "C" fn(*mut c_void, bool) -> bool;
 
+// ABI of portal_reception_stats_v1 in native/remote_connection.h.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct ReceptionStats {
+    pub lost_frames: u64,
+    pub received_bps: u64,
+    pub limit_kbps: u32,
+    pub received_fps: u32,
+    pub decoded_fps: u32,
+}
+const _: () = assert!(std::mem::size_of::<ReceptionStats>() == 32);
+pub(super) type ReadReception = unsafe extern "C" fn(*mut c_void, *mut ReceptionStats) -> bool;
+
+pub(super) fn mbps(bps: u64) -> String {
+    if (1..50_000).contains(&bps) {
+        return "< 0,1".into();
+    }
+    let tenths = bps / 100_000 + u64::from(bps % 100_000 >= 50_000);
+    format!("{},{}", tenths / 10, tenths % 10)
+}
+
+pub(super) fn frame_count(frames: u64) -> String {
+    let mut digits = frames.to_string();
+    for i in (1..=digits.len().saturating_sub(3)).rev().step_by(3) {
+        digits.insert(i, '.');
+    }
+    digits
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
@@ -162,6 +204,12 @@ pub(super) fn panel_stage() -> Option<PanelStage> {
 pub(super) fn playback_pause() -> Option<PlaybackPause> {
     media_symbol(c"portal_pause").map(|symbol| unsafe {
         std::mem::transmute::<unsafe extern "system" fn(), PlaybackPause>(symbol)
+    })
+}
+
+pub(super) fn reception_reader() -> Option<ReadReception> {
+    media_symbol(c"portal_reception_stats_v1").map(|symbol| unsafe {
+        std::mem::transmute::<unsafe extern "system" fn(), ReadReception>(symbol)
     })
 }
 
