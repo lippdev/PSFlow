@@ -3,6 +3,7 @@ mod cadence;
 mod chrome;
 mod connection_wave;
 mod discovery;
+mod i18n;
 mod next_boost_fg;
 mod pairing;
 mod player;
@@ -11,6 +12,7 @@ mod quality;
 mod setup;
 mod typography;
 
+use i18n::{msg, tr};
 use typography::TrackedText;
 
 const BACKGROUND: u32 = 0x0e1011;
@@ -36,9 +38,10 @@ const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
 const DEFAULT_FG_TOGGLE_MULTIPLIER: f32 = 2.;
-const PIP_NEXT_BOOST: &str = "PiP indisponível enquanto o Next Boost está ativo ou iniciando.";
-const PIP_OLD_BRIDGE: &str = "PiP indisponível com esta versão do motor de vídeo.";
-const NEXT_BOOST_IN_PIP: &str = "Expanda o vídeo para ativar o Next Boost.";
+const PIP_NEXT_BOOST: &str =
+    "Picture-in-picture is unavailable while Next Boost is starting or running.";
+const PIP_OLD_BRIDGE: &str = "This video engine does not support picture-in-picture.";
+const NEXT_BOOST_IN_PIP: &str = "Expand the video to enable Next Boost.";
 use gpui::{prelude::*, *};
 use player::{PipRect, PipTick, PlaybackPause, Presentation};
 use quality::ResetScope;
@@ -124,6 +127,7 @@ enum Action {
     Wake,
     Change(usize, f32),
     Bitrate(u32),
+    Language(usize),
     AskReset(ResetScope),
     AskUnlink,
     Confirm,
@@ -149,6 +153,7 @@ struct Portal {
     profile: PathBuf,
     quality_file: PathBuf,
     bitrate_file: PathBuf,
+    language_file: PathBuf,
     bitrate: u32,
     main_window: WindowHandle<Portal>,
     fullscreen: bool,
@@ -194,6 +199,7 @@ struct Portal {
     status: i32,
     effect_status: i32,
     notice: String,
+    pip_notice: bool,
     confirmation: Option<Confirmation>,
     focus: FocusHandle,
     dialog_focus: FocusHandle,
@@ -220,25 +226,21 @@ impl Portal {
             [flag, path] if flag == "--test-video" => Some(PathBuf::from(path)),
             _ => None,
         };
-        let root = std::env::var_os("PSFLOW_PROFILE_DIR").map_or_else(
-            || {
-                PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(
-                    if preview.is_some() {
-                        "VeloraNR-test-video"
-                    } else {
-                        "PortalPS5"
-                    },
-                )
-            },
-            |path| {
-                let root = PathBuf::from(path);
-                if preview.is_some() {
-                    root.join("test-video")
-                } else {
-                    root
-                }
-            },
-        );
+        let profile_override = std::env::var_os("PSFLOW_PROFILE_DIR").map(PathBuf::from);
+        let default_dir = || PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"));
+        let profile_dir = profile_override
+            .clone()
+            .unwrap_or_else(|| default_dir().join("PortalPS5"));
+        let language_file = profile_dir.join("language.txt");
+        i18n::load(&language_file);
+        let root = if preview.is_some() {
+            profile_override.map_or_else(
+                || default_dir().join("VeloraNR-test-video"),
+                |dir| dir.join("test-video"),
+            )
+        } else {
+            profile_dir
+        };
         let mut notice = std::fs::create_dir_all(&root)
             .err()
             .map(|e| e.to_string())
@@ -265,7 +267,7 @@ impl Portal {
             )
         });
         if media.0.is_null() {
-            notice = "Superfície de vídeo indisponível.".into()
+            notice = tr("The video surface is unavailable.").into()
         } else {
             if let Ok(saved) = preferences::read_quality(&quality_file) {
                 for (value, field) in values.iter_mut().zip(&fields) {
@@ -278,7 +280,7 @@ impl Portal {
             if !submit_quality(media.0, &values) {
                 values = fields.iter().map(|f| f.initial).collect();
                 if !submit_quality(media.0, &values) {
-                    notice = "Configuração inicial recusada.".into();
+                    notice = tr("The engine rejected the initial settings.").into();
                 }
             }
         }
@@ -288,7 +290,7 @@ impl Portal {
                 || !path.is_file()
                 || !unsafe { portal_preview(media.0, file.as_ptr()) }
             {
-                notice = "Não foi possível abrir o vídeo de teste.".into();
+                notice = tr("Could not open the test video.").into();
             }
         }
         let backend_index = fields
@@ -320,8 +322,7 @@ impl Portal {
                                 && p.presentation.shows_video(p.status);
                             if playing {
                                 let x = unsafe { portal_pointer_x(p.media.0) };
-                                let pip_notice =
-                                    matches!(p.notice.as_str(), PIP_NEXT_BOOST | PIP_OLD_BRIDGE);
+                                let pip_notice = p.pip_notice;
                                 let open = if p.pinned
                                     || p.menu
                                         .as_ref()
@@ -347,6 +348,7 @@ impl Portal {
                                     p.set_quick_open(open, chrome::animations_enabled());
                                     if !open && pip_notice {
                                         p.notice.clear();
+                                        p.pip_notice = false;
                                     }
                                     cx.notify();
                                 }
@@ -583,6 +585,7 @@ impl Portal {
             profile,
             quality_file,
             bitrate_file,
+            language_file,
             bitrate,
             main_window: window.window_handle().downcast().unwrap(),
             fullscreen: false,
@@ -632,6 +635,7 @@ impl Portal {
             status: 0,
             effect_status: 0,
             notice,
+            pip_notice: false,
             confirmation: None,
             focus: cx.focus_handle().tab_stop(false),
             dialog_focus: cx.focus_handle().tab_stop(false),
@@ -673,7 +677,7 @@ impl Portal {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Testar vídeo local".into()),
+            prompt: Some(tr("Test local video").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picker.await else {
@@ -693,7 +697,7 @@ impl Portal {
                         .spawn()
                 });
                 if let Err(error) = result {
-                    portal.notice = format!("Falha ao iniciar o teste de vídeo: {error}");
+                    portal.notice = msg!("Could not start the video test: {error}", error = error);
                     cx.notify();
                 }
             });
@@ -710,7 +714,10 @@ impl Portal {
         }
         self.close_menu(
             w,
-            matches!(action, Action::Bitrate(_) | Action::ChooseSetting(..)),
+            matches!(
+                action,
+                Action::Bitrate(_) | Action::ChooseSetting(..) | Action::Language(_)
+            ),
         );
         if Window::window_handle(w) != self.main_window.into() {
             let main = self.main_window;
@@ -726,6 +733,7 @@ impl Portal {
             return;
         }
         self.notice.clear();
+        self.pip_notice = false;
         let file: Vec<u16> = self
             .profile
             .as_os_str()
@@ -754,6 +762,17 @@ impl Portal {
         };
         match action {
             Action::ToggleFg | Action::ChooseSetting(..) => unreachable!(),
+            Action::Language(index) => match i18n::select(&self.language_file, index) {
+                Ok(()) => {
+                    self.feedback = None;
+                    self.feedback_text.clear();
+                    self.capture_message.clear();
+                    player::update_panel_title(self.quick_hwnd);
+                }
+                Err(error) => {
+                    self.notice = msg!("Could not save the language: {error}", error = error)
+                }
+            },
             Action::CaptureCadence => {
                 if self.capturing {
                     return;
@@ -778,9 +797,9 @@ impl Portal {
                                 session_event(&format!("capture=saved path={}", path.display()));
                                 p.report = Some(path);
                                 p.capture_message = if lost == 0 {
-                                    "Medição concluída".into()
+                                    tr("Measurement complete").into()
                                 } else {
-                                    format!("Captura parcial · {lost} eventos perdidos")
+                                    msg!("Partial capture · {lost} events lost", lost = lost)
                                 };
                             }
                             Err(e) => {
@@ -832,7 +851,7 @@ impl Portal {
                     && let Some(pause) = self.playback_pause
                     && !unsafe { pause(self.media.0, self.status == 2) }
                 {
-                    self.notice = "O motor não conseguiu alterar o estado de reprodução.".into();
+                    self.notice = tr("The engine could not change the playback state.").into();
                 }
             }
             Action::TogglePip => {
@@ -842,12 +861,14 @@ impl Portal {
                 }
                 if self.pip_tick.is_none() {
                     session_event("presentation=pip-unavailable reason=missing-export");
-                    self.notice = PIP_OLD_BRIDGE.into();
+                    self.pip_notice = true;
+                    self.notice = tr(PIP_OLD_BRIDGE).into();
                     self.leave_at = None;
                     self.set_quick_open(true, false);
                 } else if self.next_boost_blocks_pip() {
                     session_event("presentation=pip-unavailable reason=next-boost");
-                    self.notice = PIP_NEXT_BOOST.into();
+                    self.pip_notice = true;
+                    self.notice = tr(PIP_NEXT_BOOST).into();
                     self.leave_at = None;
                     self.set_quick_open(true, false);
                 } else {
@@ -870,7 +891,9 @@ impl Portal {
                         self.focus.focus(w);
                         session_event("presentation=pip");
                     } else {
-                        self.notice = "PiP requer vídeo em reprodução e espaço no painel.".into();
+                        self.notice =
+                            tr("Picture-in-picture needs a playing video and space in the window.")
+                                .into();
                     }
                 }
             }
@@ -901,7 +924,7 @@ impl Portal {
                     self.act(Action::PairStep(PairStep::Credentials), w, cx);
                     return;
                 }
-                self.notice = "Informe o IP ou o nome do PS5 na rede.".into();
+                self.notice = tr("Enter the PS5’s IP address or hostname.").into();
             }
             Action::TogglePairHelp => self.pair_help_open = !self.pair_help_open,
             Action::ToggleEffectGroup(group) => {
@@ -993,11 +1016,12 @@ impl Portal {
                     || pin.len() != 8
                     || !pin.bytes().all(|b| b.is_ascii_digit())
                 {
-                    self.notice = "Informe o IP, o Account ID e os oito dígitos do código.".into()
+                    self.notice =
+                        tr("Enter the IP address, account ID and eight-digit code.").into()
                 } else {
                     self.inputs[2].clear();
                     self.busy = true;
-                    self.notice = "Pareando…".into();
+                    self.notice = tr("Pairing…").into();
                     let task = cx
                         .background_executor()
                         .spawn(async move { pairing::register(&file, &host, &id, &pin) });
@@ -1017,9 +1041,7 @@ impl Portal {
                                     });
                                 });
                             } else {
-                                p.notice = format!(
-                                    "Falha no pareamento ({rc}). Confira o IP, o Account ID e o código."
-                                );
+                                p.notice = msg!("Pairing failed ({rc}). Check the IP address, account ID and code.", rc = rc);
                             }
                             cx.notify();
                         });
@@ -1034,7 +1056,7 @@ impl Portal {
                     let digits = std::ffi::CString::new(pin).unwrap();
                     unsafe { portal_login(self.media.0, digits.as_ptr()) }
                 } else {
-                    self.notice = "Informe o PIN de login.".into();
+                    self.notice = tr("Enter your login passcode.").into();
                 }
             }
             Action::AskReset(scope) => {
@@ -1050,11 +1072,11 @@ impl Portal {
                         }
                         Err(err) => {
                             self.notice =
-                                format!("Não foi possível identificar o perfil local: {err}")
+                                msg!("Could not identify the saved profile: {err}", err = err)
                         }
                     }
                 } else {
-                    self.notice = "Encerre a sessão ou o pareamento antes de desvincular.".into();
+                    self.notice = tr("End the session or finish pairing before unlinking.").into();
                 }
             }
             Action::Cancel => {
@@ -1066,22 +1088,24 @@ impl Portal {
                     Some(Confirmation::Reset(scope)) => self.restore_video(scope),
                     Some(Confirmation::Unlink(profile)) if self.can_unlink() => {
                         match profile.unlink(&self.profile) {
-                            Ok(()) => self.notice = "Perfil local do PS5 desvinculado.".into(),
+                            Ok(()) => {
+                                self.notice = tr("The saved PS5 profile has been unlinked.").into()
+                            }
                             Err(err) => {
                                 self.notice =
-                                    format!("Não foi possível desvincular o perfil local: {err}")
+                                    msg!("Could not unlink the saved profile: {err}", err = err)
                             }
                         }
                     }
                     Some(Confirmation::Unlink(_)) => {
                         self.notice =
-                            "Encerre a sessão ou o pareamento antes de desvincular.".into();
+                            tr("End the session or finish pairing before unlinking.").into();
                     }
                     None => {}
                 }
                 self.focus.focus(w);
             }
-            _ if self.media.0.is_null() => self.notice = "Motor de vídeo indisponível".into(),
+            _ if self.media.0.is_null() => self.notice = tr("Video engine unavailable").into(),
             Action::Connect | Action::Wake => {
                 let wake = matches!(action, Action::Wake);
                 if !self.profile.is_file() {
@@ -1091,9 +1115,9 @@ impl Portal {
                     portal_open(self.media.0, file.as_ptr(), wake, self.bitrate * 1000)
                 } != 0
                 {
-                    self.notice = "Falha ao acessar o PS5.".into()
+                    self.notice = tr("Could not reach the PS5.").into()
                 } else if wake {
-                    self.notice = "Comando enviado.".into()
+                    self.notice = tr("Command sent.").into()
                 } else {
                     self.page = Page::Stream;
                     self.presentation = Presentation::Player;
@@ -1127,10 +1151,13 @@ impl Portal {
                     Ok(()) => {
                         self.bitrate = requested;
                         if matches!(self.status, 1..=3) {
-                            self.notice = format!("{requested} Mbps salvo para a próxima conexão.");
+                            self.notice = msg!(
+                                "Saved {requested} Mbps for the next connection.",
+                                requested = requested
+                            );
                         }
                     }
-                    Err(err) => self.notice = format!("Falha ao salvar o bitrate: {err}"),
+                    Err(err) => self.notice = msg!("Could not save the bitrate: {err}", err = err),
                 }
             }
             Action::Change(i, d) => {
@@ -1152,7 +1179,8 @@ impl Portal {
                 {
                     self.values = old;
                     self.notice =
-                        "Desligue a captura Next Boost antes de ativar um gerador interno.".into();
+                        tr("Turn off Next Boost capture before enabling an internal generator.")
+                            .into();
                     cx.notify();
                     return;
                 }
@@ -1163,7 +1191,8 @@ impl Portal {
                 {
                     self.values = old;
                     self.notice =
-                        "Instale o pacote Next Boost correspondente ao gerador para usar esse método.".into();
+                        tr("Install the Next Boost package for this generator to use this method.")
+                            .into();
                     cx.notify();
                     return;
                 }
@@ -1179,7 +1208,7 @@ impl Portal {
                 {
                     session_event("next-boost request-rejected reason=pip");
                     self.values = old;
-                    self.notice = NEXT_BOOST_IN_PIP.into();
+                    self.notice = tr(NEXT_BOOST_IN_PIP).into();
                     cx.notify();
                     return;
                 }
@@ -1190,11 +1219,11 @@ impl Portal {
                         f.path, old[i]
                     ));
                     self.values = old;
-                    self.notice = "Combinação de parâmetros inválida.".into();
+                    self.notice = tr("These settings cannot be used together.").into();
                 } else {
                     if !capture_option && matches!(self.status, 2..=3) {
                         self.feedback = Some((i, std::time::Instant::now()));
-                        self.feedback_text = "Aplicando…".into();
+                        self.feedback_text = tr("Applying…").into();
                     }
                     if let Err(e) = preferences::quality_json(
                         &self.quality_file,
@@ -1203,9 +1232,9 @@ impl Portal {
                             .map(|f| f.path)
                             .zip(self.values.iter().copied()),
                     )
-                    .and_then(|bytes| preferences::write_quality(&self.quality_file, &bytes))
+                    .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
                     {
-                        self.notice = format!("Não foi possível salvar os ajustes: {e}");
+                        self.notice = msg!("Could not save settings: {e}", e = e);
                     }
                 }
             }
@@ -1215,7 +1244,8 @@ impl Portal {
 
     fn restore_video(&mut self, scope: ResetScope) {
         if self.media.0.is_null() {
-            self.notice = "Motor de vídeo indisponível. Nenhum ajuste foi restaurado.".into();
+            self.notice =
+                tr("The video engine is unavailable. Your settings are unchanged.").into();
             return;
         }
         let next = scope.defaults(&self.fields, &self.values);
@@ -1249,26 +1279,28 @@ impl Portal {
                 }
                 if scope == ResetScope::All {
                     self.bitrate = DEFAULT_BITRATE;
-                    format!(
-                        "Padrões de vídeo salvos. O limite de {DEFAULT_BITRATE} Mbps vale na próxima conexão."
+                    msg!(
+                        "Video defaults saved. The {DEFAULT_BITRATE} Mbps limit takes effect on the next connection.",
+                        DEFAULT_BITRATE = DEFAULT_BITRATE
                     )
                 } else {
-                    "Padrões desta página solicitados ao motor e salvos.".into()
+                    tr("Defaults for this page were sent to the engine and saved.").into()
                 }
             }
             Err(preferences::ResetError::Refused) => {
-                "O motor recusou os padrões. Nenhum ajuste foi alterado.".into()
+                tr("The engine rejected the defaults. Your settings are unchanged.").into()
             }
             Err(preferences::ResetError::Save(err)) => {
-                format!("Não foi possível preparar os ajustes: {err}")
+                msg!("Could not prepare the settings: {err}", err = err)
             }
             Err(preferences::ResetError::Rollback {
                 engine_restored: true,
                 bitrate_restored: true,
                 cause,
             }) => {
-                format!(
-                    "Não foi possível salvar os padrões. Os ajustes anteriores foram mantidos: {cause}"
+                msg!(
+                    "Could not save defaults. Previous settings were kept: {cause}",
+                    cause = cause
                 )
             }
             Err(preferences::ResetError::Rollback {
@@ -1282,8 +1314,9 @@ impl Portal {
                 if !bitrate_restored {
                     self.bitrate = DEFAULT_BITRATE;
                 }
-                format!(
-                    "A redefinição falhou e nem todo o estado anterior pôde ser restaurado. Confira os ajustes antes de continuar: {cause}"
+                msg!(
+                    "The reset failed. Check your settings before continuing because some could not be restored: {cause}",
+                    cause = cause
                 )
             }
         };
@@ -1353,6 +1386,7 @@ impl Portal {
             self.close_menu(window, true);
         } else {
             let cursor = match spec {
+                chrome::MenuSpec::Language => i18n::selected(),
                 chrome::MenuSpec::Bitrate => BITRATES
                     .iter()
                     .position(|&value| value == self.bitrate)
@@ -1415,6 +1449,7 @@ impl Portal {
 
     fn menu_action(&self, spec: chrome::MenuSpec, option: usize) -> Action {
         match spec {
+            chrome::MenuSpec::Language => Action::Language(option),
             chrome::MenuSpec::Bitrate => Action::Bitrate(BITRATES[option]),
             chrome::MenuSpec::Mode { field } => {
                 let value = self.values[field];
@@ -1715,29 +1750,39 @@ impl Portal {
         if let Some(confirmation) = self.confirmation {
             let (title, detail, confirm) = match confirmation {
                 Confirmation::Reset(ResetScope::Filters) => (
-                    "Restaurar Filtros e Upscale?",
-                    "Os ajustes desta página voltam aos padrões do PSFlow. As outras páginas e os presets são mantidos.",
-                    "Restaurar",
+                    tr("Restore Filters & Upscaling defaults?"),
+                    tr(
+                        "This restores the defaults for this page and keeps your other pages and presets.",
+                    ),
+                    tr("Restore"),
                 ),
                 Confirmation::Reset(ResetScope::Dlss) => (
-                    "Restaurar DLSS 5?",
-                    "Os ajustes de DLSS 5 e suas quatro camadas voltam aos padrões. As outras páginas e os presets são mantidos.",
-                    "Restaurar",
+                    tr("Restore DLSS 5 defaults?"),
+                    tr(
+                        "This restores DLSS 5 and its four layers. Your other pages and presets are kept.",
+                    ),
+                    tr("Restore"),
                 ),
                 Confirmation::Reset(ResetScope::FrameGen) => (
-                    "Restaurar Frame Generation?",
-                    "Os ajustes de geração de quadros voltam ao padrão, com o gerador desligado. As outras páginas e os presets são mantidos.",
-                    "Restaurar",
+                    tr("Restore frame generation defaults?"),
+                    tr(
+                        "This turns off frame generation and restores its defaults. Your other pages and presets are kept.",
+                    ),
+                    tr("Restore"),
                 ),
                 Confirmation::Reset(ResetScope::All) => (
-                    "Redefinir todos os ajustes de vídeo?",
-                    "Filtros, DLSS 5, Frame Generation e o limite de banda voltam aos padrões. Seus presets e o perfil do PS5 são mantidos.",
-                    "Redefinir tudo",
+                    tr("Reset all video settings?"),
+                    tr(
+                        "This resets filters, DLSS 5, frame generation and the bandwidth limit. Your presets and PS5 profile are kept.",
+                    ),
+                    tr("Reset all"),
                 ),
                 Confirmation::Unlink(_) => (
-                    "Desvincular o perfil local do PS5?",
-                    "Remove apenas o perfil salvo pelo PSFlow neste computador. O PS5 e os outros aplicativos não são alterados. Para conectar novamente, será preciso vincular de novo.",
-                    "Desvincular",
+                    tr("Unlink the local PS5 profile?"),
+                    tr(
+                        "This removes the profile saved on this PC. Your PS5 and other apps keep their settings. Pair again to reconnect.",
+                    ),
+                    tr("Unlink"),
                 ),
             };
             return self.modal(
@@ -1765,7 +1810,7 @@ impl Portal {
                             .justify_end()
                             .gap_2()
                             .child(
-                                Self::button(36_020, "Cancelar", Action::Cancel, cx)
+                                Self::button(36_020, tr("Cancel"), Action::Cancel, cx)
                                     .track_focus(&self.cancel_focus),
                             )
                             .child(
@@ -1779,26 +1824,28 @@ impl Portal {
         let (title, intro) = if pairing {
             match self.pair_step {
                 PairStep::Search => (
-                    "Encontre seu PS5",
-                    "Ligue o console e conecte este computador à mesma rede.",
+                    tr("Find your PS5"),
+                    tr("Turn on the console and connect this PC to the same network."),
                 ),
                 PairStep::Address => (
-                    "Informe o endereço do PS5",
-                    "No console, abra Configurações → Rede → Status da conexão.",
+                    tr("Enter the PS5 address"),
+                    tr("On the console, open Settings → Network → Connection Status."),
                 ),
                 PairStep::Credentials => (
-                    "Vincule seu PlayStation 5",
-                    "No PS5, abra Configurações → Sistema → Uso remoto. Ative o Uso remoto e escolha Vincular dispositivo.",
+                    tr("Pair your PlayStation 5"),
+                    tr(
+                        "On PS5, open Settings → System → Remote Play. Enable Remote Play, then choose Pair Device.",
+                    ),
                 ),
                 PairStep::Complete => (
-                    "Seu PS5 está vinculado",
-                    "Nas próximas vezes, conecte diretamente pela visão geral.",
+                    tr("Your PS5 is paired"),
+                    tr("Next time, connect directly from Overview."),
                 ),
             }
         } else {
             (
-                "PIN de login do PS5",
-                "Informe o PIN de login do usuário no console.",
+                tr("PS5 login passcode"),
+                tr("Enter the login passcode for the user on the console."),
             )
         };
         let mut body = div().flex().flex_col().gap(px(12.));
@@ -1809,7 +1856,7 @@ impl Portal {
                 PairStep::Complete => 2,
             };
             let mut steps = div().flex().items_center().gap_2().flex_1();
-            for (i, label) in ["Encontrar", "Vincular", "Jogar"].into_iter().enumerate() {
+            for (i, label) in [tr("Find"), tr("Pair"), tr("Play")].into_iter().enumerate() {
                 if i > 0 {
                     steps = steps.child(div().w(px(22.)).h(px(1.)).bg(rgb(CONTROL_BORDER)));
                 }
@@ -1917,24 +1964,24 @@ impl Portal {
                                     .mt(px(3.))
                                     .text_size(px(13.))
                                     .text_color(rgb(MUTED))
-                                    .child(format!("Endereço: {}", self.inputs[0])),
+                                    .child(msg!("Address: {address}", address = self.inputs[0])),
                             ),
                     ),
             );
         }
         let fields = [
-            ("Endereço do PS5", "IP ou nome na rede"),
-            ("Account ID da PSN", "ID numérico ou Base64"),
+            (tr("PS5 address"), tr("IP address or hostname")),
+            (tr("PSN account ID"), tr("Numeric or Base64 ID")),
             (
                 if pairing {
-                    "Código exibido no PS5"
+                    tr("Code shown on PS5")
                 } else {
-                    "PIN de login"
+                    tr("Login passcode")
                 },
                 if pairing {
-                    "8 dígitos"
+                    tr("8 digits")
                 } else {
-                    "Digite os números"
+                    tr("Enter the digits")
                 },
             ),
         ];
@@ -1983,13 +2030,13 @@ impl Portal {
         if pairing && self.pair_step == PairStep::Credentials && !self.busy {
             body = body.child(Self::action_target(1002, Action::AccountHelp, cx)
                 .text_size(px(13.)).text_color(rgb(ACCENT)).underline()
-                .child("Encontrar meu Account ID no Pyrosoft (abre no navegador)"))
+                .child(tr("Find my account ID on Pyrosoft (opens in browser)")))
                 .child(div().rounded_lg().border_1().border_color(rgb(BORDER)).bg(rgb(0x1a1c22))
                     .child(Self::action_target(1003, Action::TogglePairHelp, cx).p_3().text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(if self.pair_help_open { "▾ Onde encontrar os dados do vínculo?" } else { "▸ Onde encontrar os dados do vínculo?" }))
+                        .child(if self.pair_help_open { tr("▾ Where do I find the pairing details?") } else { tr("▸ Where do I find the pairing details?") }))
                     .when(self.pair_help_open, |d| d.child(div().px_3().pb_3().text_size(px(13.)).text_color(rgb(MUTED))
-                        .child("Use o código temporário exibido no PS5 e o Account ID da conta da PSN vinculada ao console."))));
+                        .child(tr("Use the temporary code on the PS5 and the PSN account ID linked to that console.")))));
         }
         if !self.notice.is_empty() {
             body = body.child(div().text_sm().child(self.notice.clone()));
@@ -1997,28 +2044,28 @@ impl Portal {
         if !self.busy {
             let (back, back_action, next) = if pairing {
                 match self.pair_step {
-                    PairStep::Search => ("Cancelar", Action::Page(Page::Session), None),
+                    PairStep::Search => (tr("Cancel"), Action::Page(Page::Session), None),
                     PairStep::Address => (
-                        "Voltar",
+                        tr("Back"),
                         Action::PairStep(PairStep::Search),
-                        Some(("Continuar", Action::ContinuePair)),
+                        Some((tr("Continue"), Action::ContinuePair)),
                     ),
                     PairStep::Credentials => (
-                        "Voltar",
+                        tr("Back"),
                         Action::PairStep(PairStep::Address),
-                        Some(("Vincular console", Action::Pair)),
+                        Some((tr("Pair console"), Action::Pair)),
                     ),
                     PairStep::Complete => (
-                        "Agora não",
+                        tr("Not now"),
                         Action::Page(Page::Session),
-                        Some(("Conectar", Action::Connect)),
+                        Some((tr("Connect"), Action::Connect)),
                     ),
                 }
             } else {
                 (
-                    "Cancelar",
+                    tr("Cancel"),
                     Action::Page(Page::Session),
-                    Some(("Enviar PIN", Action::Login)),
+                    Some((tr("Send passcode"), Action::Login)),
                 )
             };
             let actions = div()
@@ -2230,25 +2277,25 @@ impl Render for Portal {
         } {
             Page::Session => (
                 "Remote Play.",
-                "Conecte-se ao seu PlayStation 5 com processamento de imagem em tempo real.",
+                tr("Stream from your PlayStation 5 with real-time image processing."),
             ),
             Page::Quality => (
-                "Filtros e Upscale",
-                "Ajuste antisserrilhamento, upscale, HDR e filtros de pós-processamento.",
+                tr("Filters & Upscaling"),
+                tr("Adjust anti-aliasing, upscaling, HDR and post-processing filters."),
             ),
             Page::Dlss => (
                 "DLSS 5",
-                "Para reduzir o trabalho da GPU, aplique o DLSS antes do upscaling.",
+                tr("Apply DLSS before upscaling to reduce GPU load."),
             ),
             Page::FrameGen => (
-                "Frame Generation",
-                "Configure o gerador de quadros e o multiplicador para suavizar a taxa de quadros.",
+                tr("Frame Generation"),
+                tr("Choose a frame generator and multiplier for smoother motion."),
             ),
             Page::Network => (
-                "Configurações",
-                "Gerencie consoles na rede local e preferências do PSFlow.",
+                tr("Settings"),
+                tr("Manage consoles on your network and change PSFlow preferences."),
             ),
-            Page::About => ("Sobre", "PSFlow Desktop"),
+            Page::About => (tr("About"), "PSFlow Desktop"),
             _ => ("", ""),
         };
         if !title.is_empty() {
@@ -2294,8 +2341,8 @@ impl Render for Portal {
                 } else if !live {
                     if !self.local_preview && session == chrome::Session::Failed {
                         col = col.child(self.page_header(
-                            "Falha na sessão",
-                            "Não foi possível manter a transmissão. Conecte-se novamente para tentar outra vez.",
+                            tr("Session failed"),
+                            tr("The stream was interrupted. Reconnect to try again."),
                             width,
                             false,
                             None,
@@ -2316,11 +2363,14 @@ impl Render for Portal {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child("Remote Play para PlayStation 5")
-                        .child(format!("Versão {}", env!("CARGO_PKG_VERSION")))
+                        .child(tr("Remote Play for PlayStation 5"))
+                        .child(msg!(
+                            "Version {version}",
+                            version = env!("CARGO_PKG_VERSION")
+                        ))
                         .child(Self::button(
                             36_001,
-                            "Voltar às configurações",
+                            tr("Back to settings"),
                             Action::Page(Page::Network),
                             cx,
                         )),
@@ -2433,6 +2483,7 @@ fn main() {
                 && !media.0.is_null()
             {
                 unsafe { portal_attach_panel(media.0, hwnd) };
+                player::update_panel_title(hwnd);
             }
         })
         .detach();

@@ -1,6 +1,8 @@
 # Revisar a build local do PSFlow no Windows
 
-Monte o pacote local com `package.ps1`, como indicado no [README](../README.md), e copie-o para uma pasta descartável, como `target\qa-pip\native`. Use seu próprio clipe sintético `qa-motion.mp4` junto de `psflow.exe` e da ponte `portal_media.dll`. Para comparar com a ponte antiga, se já tiver uma cópia compatível, prepare outra pasta com o mesmo EXE e a ponte de controle. Nenhum desses arquivos é distribuído neste repositório. Não substitua arquivos da instalação ou do Lipp Portal.
+[English](local-playback.md) · **Português (Brasil)**
+
+Monte o pacote local com `package.ps1`, como indicado no [README](../README.pt-BR.md), e copie-o para uma pasta descartável, como `target\qa-pip\native`. Use seu próprio clipe sintético `qa-motion.mp4` junto de `psflow.exe` e da ponte `portal_media.dll`. Para comparar com a ponte antiga, se já tiver uma cópia compatível, prepare outra pasta com o mesmo EXE e a ponte de controle. Nenhum desses arquivos é distribuído neste repositório. Não substitua arquivos da instalação ou do Lipp Portal.
 
 O pacote incorpora a marca e a arte ASCII do protótipo aprovado. As fontes e os ícones licenciados são identificados em [Proveniência](proveniencia.md).
 

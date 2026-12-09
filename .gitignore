@@ -1,5 +1,6 @@
 /target/
 /dist/
+/prototypes/
 /native/*
 !/native/CMakeLists.txt
 !/native/prepare-engine.ps1

@@ -1,3 +1,4 @@
+use crate::i18n::{msg, tr};
 use std::{
     collections::BTreeMap,
     ffi::c_void,
@@ -81,17 +82,19 @@ pub fn capture(root: &Path, sidecar: Option<u32>) -> Result<(PathBuf, u32), Stri
         unsafe { portal_measure(wide.as_ptr(), collect, (&raw mut frames).cast(), &mut lost) };
     let _ = fs::remove_file(trace);
     if code == 5 {
-        return Err(
-            "O Windows recusou acesso à medição ETW. O log da sessão continua disponível.".into(),
-        );
+        return Err(tr(
+            "Windows denied access to ETW tracing. The session log is still available.",
+        )
+        .into());
     }
     if code != 0 {
-        return Err(format!(
-            "Medição de cadência interrompida (Windows {code})."
+        return Err(msg!(
+            "Frame timing measurement interrupted (Windows {code}).",
+            code = code
         ));
     }
     if frames.len() < 2 {
-        return Err("Nenhuma sequência de apresentações observada.".into());
+        return Err(tr("No frame presentations were recorded.").into());
     }
     fs::create_dir_all(&dir)
         .and_then(|_| write_report(&dir, &frames))

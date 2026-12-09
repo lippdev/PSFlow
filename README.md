@@ -1,57 +1,61 @@
 # PSFlow
 
-Jogue o seu PlayStation 5 no PC por Remote Play. O PSFlow recebe o vídeo pela rede local e usa a GPU do Windows para processar a imagem. Durante a partida, você pode ajustar a super-resolução e acompanhar quanto vídeo está chegando do console.
+**English** · [Português (Brasil)](README.pt-BR.md) · [Español](README.es.md)
 
-[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases) · [Notas da primeira beta](docs/releases/0.1.0-beta.1.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses your GPU to process the video. Open the player sidebar during a game to adjust the image or check how much video is arriving from the console.
 
-![Tela inicial do PSFlow com o vínculo do PlayStation 5 e os controles de qualidade da imagem](docs/images/visao-geral.png)
+[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases) · [Beta release notes](docs/releases/0.1.0-beta.2.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
-## Primeira conexão
+![PSFlow overview with PS5 pairing and video settings](docs/images/overview.png)
 
-1. No Windows x64 com GPU e driver compatíveis com Direct3D 12, baixe o ZIP da beta, extraia a pasta inteira e abra `psflow.exe`. Se o Windows informar que falta uma DLL `VCRUNTIME` ou `MSVCP`, instale o [Visual C++ Redistributable x64 da Microsoft](https://learn.microsoft.com/pt-br/cpp/windows/latest-supported-vc-redist).
-2. Conecte o PC e o PS5 à mesma rede. No console, abra **Configurações → Sistema → Uso remoto**, ative o recurso e escolha **Emparelhar dispositivo** para obter o código temporário. [Guia do PlayStation](https://www.playstation.com/pt-br/support/games/remote-play-settings/)
-3. No PSFlow, escolha **Vincular console**. Selecione o PS5 encontrado ou informe o IP. Digite o Account ID da sua conta PSN e os oito dígitos exibidos na TV. Depois do vínculo, use **Conectar**. O Windows protege o perfil salvo em `%LOCALAPPDATA%\PortalPS5`.
+## Connect your PS5
 
-Para conhecer o player com um vídeo do PC, use **Visão geral → Testar vídeo local**. Você também pode executar `psflow.exe --test-video "C:/videos/teste.mp4"`. Esse modo tem preferências e registros próprios. [Teste com vídeo local](docs/teste-local-windows.md)
+1. On a Windows x64 PC with a Direct3D 12 GPU and driver, extract the entire beta ZIP and open `psflow.exe`. If Windows reports a missing `VCRUNTIME` or `MSVCP` DLL, install the x64 Visual C++ Redistributable. [Microsoft download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+2. Connect the PC and PS5 to the same network. On PS5, open **Settings → System → Remote Play**, enable Remote Play and choose **Pair Device** to see the temporary code. [PlayStation guide](https://www.playstation.com/en-us/support/games/remote-play-settings/)
+3. In PSFlow, select **Pair console**. Pick the discovered PS5 or enter its IP address, then enter your PSN account ID and the eight digits shown on the TV. Select **Connect** to start playing. Windows protects the saved profile in `%LOCALAPPDATA%\PortalPS5`.
 
-## Durante a partida
+PSFlow opens in English. Under **Settings → Language**, select **Português (Brasil)** or **Español** to switch immediately. PSFlow remembers your choice for the next launch and for local video tests. [Help translate PSFlow](https://github.com/lippdev/PSFlow/issues/19)
 
-| Controle | O que ele faz |
+To try the player with a file, select **Overview → Test local video** or run `psflow.exe --test-video "C:/videos/test.mp4"`. This mode keeps its own video settings and logs. [Local playback guide](docs/local-playback.md)
+
+## During a game
+
+| Control | What it does |
 |---|---|
-| **F10** ou borda esquerda do vídeo | Abre os **Ajustes rápidos**. O alfinete mantém a lateral visível enquanto você joga. |
-| **Transmissão** | Mostra bitrate recebido no último segundo, limite da conexão, FPS recebidos e decodificados e quadros perdidos desde o início da sessão. Alterar o seletor salva o limite para a próxima conexão. |
-| **Conexão instável** | Aparece sobre o vídeo quando há perdas ou interrupções na chegada dos quadros. Desaparece após três segundos de recepção estável. |
-| **F11** | Alterna a tela cheia sem bordas. |
-| **F9** | Volta ao painel com o vídeo em PiP quando a captura externa está desativada. Use **Expandir** para voltar ao player. |
-| **Espaço** | Pausa ou retoma o vídeo quando o motor permite. O quadro atual continua visível durante a pausa. |
+| **F10** or the left edge of the video | Opens **Quick settings**. Pin the sidebar to keep it visible while playing. |
+| **Stream** | Shows bitrate received over the past second, the current limit, incoming and decoded frame rates, and frames lost in this session. Changing the limit applies to the next connection. |
+| **Unstable connection** | Appears over the game when the receiver detects losses or gaps. Clears after three seconds of stable reception. |
+| **F11** | Toggles borderless full screen. |
+| **F9** | Returns to the dashboard with picture-in-picture when external capture is off. Select **Expand** to return to the player. |
+| **Space** | Pauses or resumes supported playback. The current frame stays visible while paused. |
 
-Na lateral, **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor e depois o painel.
+In the sidebar, **Tab** moves between controls and **Page Up/Down** scrolls. **Esc** closes the open menu first, then the sidebar.
 
-### Imagem e geração de quadros
+### Image processing and frame generation
 
-O pacote Windows traz o player, a ponte nativa de Remote Play, as bibliotecas de mídia e os shaders. Modos que usam modelos ou runtimes de fabricantes dependem da instalação desses componentes e de uma GPU compatível.
+The Windows ZIP includes the player, Remote Play bridge, media libraries and shaders. Features that use vendor models or runtimes require a compatible GPU and those components installed locally.
 
-| Ajuste | Onde usar |
+| Feature | Where to find it |
 |---|---|
-| Super-resolução e antisserrilhamento | Em **Filtros e Upscale** ou nos **Ajustes rápidos**. Quando a SR é preparada durante uma sessão compatível, o player continua apresentando o vídeo original. |
-| DLSS NR | Na aba **DLSS 5**. O pacote local permite escolher a variante otimizada para RTX 20/30/40 ou a original indicada para RTX 50. |
-| NVIDIA VFG interno | Em **Frame Generation → Interno**. A proteção opcional do HUD trata elementos detectados nos quadros gerados. [Motor, runtimes e verificação de VFG](docs/frame-gen-vfg.md) |
-| Captura Next Boost | Em **Frame Generation → Captura Next Boost**, com o motor externo instalado. O painel oferece multiplicadores de 2× a 6×, proteção do HUD, fila de menor atraso e FPS final. Fixar a lateral conserva as dimensões da captura. [Configuração e medição do Next Boost](docs/frame-gen-next-boost.md) |
+| Super resolution and anti-aliasing | **Filters & Upscaling** or **Quick settings**. The original stream keeps playing while a supported session prepares super resolution. |
+| DLSS noise reduction | **DLSS 5**. A local runtime installation can offer the optimized variant for RTX 20/30/40 or the original variant for RTX 50. |
+| Internal NVIDIA VFG | **Frame Generation → Internal**. Optional HUD protection preserves detected interface elements in generated frames. [VFG setup and verification](docs/frame-gen-vfg.md) |
+| Next Boost capture | **Frame Generation → External · Next Boost**, with the external engine installed. Choose 2×–6×, HUD protection, a low-latency queue or final FPS. Pinning the sidebar preserves capture dimensions. [Next Boost setup and measurements](docs/frame-gen-next-boost.md) |
 
 <details>
-<summary>Medir a cadência de uma partida</summary>
+<summary>Measure frame timing during a session</summary>
 
-Em **Ajustes rápidos → Medir cadência · 15 s**, o PSFlow usa ETW para registrar apresentações submetidas ao Windows pelo renderer e pelo Next Boost. **Abrir relatório** leva à pasta com `apresentacoes.csv`, `resumo.csv` e `sessao.log`. O resumo contém mediana, P95 e máximo por processo e janela. O log registra ajustes aplicados, FPS e a superfície de vídeo em `videoHwnd`. A captura sinaliza perdas de eventos ou falta de permissão para rastreamento.
+Select **Quick settings → Measure frame timing · 15 s**. PSFlow uses ETW to record presentations submitted to Windows by the renderer and Next Boost. **Open report** opens the folder containing `apresentacoes.csv`, `resumo.csv` and `sessao.log`. The summary gives median, P95 and maximum intervals per process and window. The log records applied settings, FPS and the video window handle (`videoHwnd`). PSFlow reports lost trace events and insufficient tracing permissions.
 
-Para comparar duas execuções de DLSS e Next Boost, coloque o `stream.log` e o `frames.log` correspondentes em cada pasta e execute `python scripts/medir-dlss-next-boost.py rodada-A rodada-B`. Use o mesmo clipe, GPU, resolução de saída e multiplicador. As medições de apresentação descrevem a cadência no PC. A latência física do controle requer instrumentação no monitor e no controle. [Protocolo de comparação a 1440p](docs/frame-gen-vfg.md)
+To compare two runs, put the matching `stream.log` and `frames.log` in each run directory and execute `python scripts/medir-dlss-next-boost.py run-A run-B`. Use the same clip, GPU, output resolution and multiplier. These measurements describe presentation timing on the PC. Controller-to-display latency requires a physical measurement. [1440p comparison procedure](docs/frame-gen-vfg.md)
 
 </details>
 
-## Desenvolvimento
+## Development
 
-A interface usa Rust e GPUI. A ponte `portal_media` liga o player ao motor D3D12 em C++, ao Chiaki, ao FFmpeg e ao SDL. O workflow Windows recompila a ponte e os shaders com MSVC. [Receita com as dependências fixadas](docs/frame-gen-vfg.md)
+The interface uses Rust and GPUI. The C++ `portal_media` bridge connects the player to the D3D12 engine, Chiaki, FFmpeg and SDL. The Windows workflow rebuilds the bridge and shaders with MSVC. [Pinned dependencies and build instructions](docs/frame-gen-vfg.md)
 
-Com `portal_media.lib` e a DLL correspondentes já compiladas, execute em um terminal x64 do Visual Studio:
+From an x64 Visual Studio developer shell with the matching `portal_media.lib`, DLL and media libraries available, run the following commands.
 
 ```powershell
 $env:PORTAL_NATIVE_DIR = 'C:/build/portal-native'
@@ -60,15 +64,15 @@ cargo test --locked --release
 cargo build --locked --release
 ```
 
-Para montar uma instalação local com os modelos e runtimes que você já possui, use `package.ps1 -NativeBuild 'C:/build/portal-native' -RuntimeAssets 'C:/build/media-assets'`. Acrescente `-NextBoostEngine 'C:/caminho/framegen/engine'` para incluir o gerador externo. O resultado fica em `dist/psflow.exe`. Preserve as DLLs, os modelos e os shaders ao lado dele. [Estrutura dos runtimes locais](docs/frame-gen-vfg.md)
+To bundle models and runtimes you have locally, run `./package.ps1 -NativeBuild 'C:/build/portal-native' -RuntimeAssets 'C:/build/media-assets'`. Add `-NextBoostEngine 'C:/path/framegen/engine'` for the external generator. Keep the DLLs, models and shaders beside `dist/psflow.exe`. [Runtime layout](docs/frame-gen-vfg.md)
 
-### Testes e releases
+### Tests and releases
 
-- PRs para `develop` e `main` e pushes nas duas branches executam a CI. Linux testa o receptor com dados controlados. Windows executa os testes Rust e nativos, compila em modo release e verifica o executável e a ponte do ZIP.
-- Cada execução guarda os resultados por commit em JSON, JUnit e logs. O resumo no GitHub mostra contagens, falhas, duração e tamanho do pacote. A suíte de medição usa uma captura sintética de 1440p para verificar os cálculos. Desempenho de GPU e comportamento no PS5 são medidos em hardware. [Execuções e artefatos da CI](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml)
-- Abra `feature/<nome>` a partir de `develop` e envie um PR de volta. Para lançar, prepare `release/<versão>` a partir de `develop`, atualize `Cargo.toml`, `Cargo.lock` e `docs/releases/<versão>.md`, integre a preparação em `develop` e abra o PR **develop → main**. Correções urgentes partem de `hotfix/<nome>` e voltam para ambas as branches.
-- Após o merge, a CI testa o commit de `main`. Quando passa, o workflow publica a tag, as notas, o ZIP testado e `SHA256SUMS.txt`. Sufixos como `-beta.1` geram uma pré-release. Um novo push com a mesma versão mantém o download existente. Os commits seguem Conventional Commits. [Workflow de publicação](.github/workflows/release.yml)
+- CI runs on pushes and pull requests to both `develop` and `main`. Linux tests the receiver with controlled inputs. Windows runs the Rust and native suites, builds the release and verifies the executable and bridge in the ZIP.
+- Each run records JSON, JUnit and logs by commit. The GitHub summary includes test counts, failures, duration and download size. A synthetic 1440p capture checks the measurement calculations. GPU performance and PS5 behavior require hardware tests. [CI runs and artifacts](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml)
+- Branch from `develop` into `feature/<name>` and open a PR back to `develop`. For a release, prepare `release/<version>` from `develop`, update `Cargo.toml`, `Cargo.lock` and `docs/releases/<version>.md`, merge into `develop`, then open **develop → main**. Start urgent fixes on `hotfix/<name>` and merge into both branches. Use Conventional Commits.
+- After the merge, CI tests the commit on `main`. A passing build publishes the tag, release notes, tested ZIP and `SHA256SUMS.txt`. A suffix such as `-beta.2` creates a prerelease. Publishing the same version again preserves the existing download. [Release workflow](.github/workflows/release.yml)
 
-## Créditos
+## Credits
 
-PSFlow deriva de **Veyra-NRVideo**, de Likely7 e colaboradores. Chiaki fornece o protocolo de Remote Play. O código do PSFlow é publicado sob a GPLv3. Os componentes distribuídos conservam seus avisos e licenças. [Proveniência e fontes correspondentes](docs/proveniencia.md) · [Licença do PSFlow](LICENSE)
+PSFlow derives from **Veyra-NRVideo** by Likely7 and contributors. Chiaki provides the Remote Play protocol. PSFlow source is available under GPLv3. Distributed components retain their own notices and licenses. [Sources and acknowledgments](docs/provenance.md) · [PSFlow license](LICENSE)

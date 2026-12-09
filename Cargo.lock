@@ -3279,13 +3279,14 @@ dependencies = [
 
 [[package]]
 name = "psflow"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "base64",
  "embed-resource",
  "gpui",
  "image",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
 ]

@@ -20,17 +20,17 @@ env:
 
 jobs:
   receiver:
-    name: Remote Play e medições
+    name: Remote Play and measurements
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Preparar as fontes verificadas do receptor
+      - name: Prepare verified receiver sources
         shell: pwsh
         run: ./native/prepare-engine.ps1 -Destination "$env:RUNNER_TEMP/engine"
-      - name: Exercitar a recepção e o relatório de 1440p
+      - name: Test reception, translations and the 1440p measurement report
         shell: bash
         run: |
           set -euo pipefail
@@ -39,18 +39,18 @@ jobs:
           cmake -S "$RUNNER_TEMP/engine/Veyra-2.2.2-source/services/remoteplay-probe" -B "$RUNNER_TEMP/core" -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/core" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/core" --no-tests=error --output-on-failure --output-junit "$PWD/reports/remoteplay.xml"
-      - name: Resumir os resultados por commit
+      - name: Summarize results for this commit
         if: ${{ !cancelled() && hashFiles('reports/remoteplay.xml') != '' }}
         run: python3 scripts/ci/report-tests.py --junit reports/remoteplay.xml --unittest reports/python.txt --output reports/remoteplay.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: resultados-remoteplay
+          name: remoteplay-results
           path: reports/
           if-no-files-found: warn
 
   windows:
-    name: Testes e pacote Windows x64
+    name: Windows x64 tests and package
     runs-on: windows-2022
     timeout-minutes: 240
     env:
@@ -71,15 +71,15 @@ jobs:
             D:\pf\vcache
             ~\.cargo\registry
           key: windows-msvc-${{ hashFiles('scripts/ci/windows-native.py', 'native/prepare-engine.ps1', 'Cargo.lock') }}
-      - name: Preparar o Rust e verificar a formatação
+      - name: Set up Rust and check formatting
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt
           cargo fmt --all -- --check
-      - name: Compilar motor, shaders e testes com MSVC
+      - name: Build the engine, shaders and tests with MSVC
         run: python scripts/ci/windows-native.py $env:WORK
-      - name: Testar o motor e a interface em modo release
+      - name: Test the engine and UI in release mode
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -89,11 +89,11 @@ jobs:
           ctest --test-dir $env:PORTAL_NATIVE_DIR -E '^screenshot_alpha$' --no-tests=error --output-on-failure --output-junit "$PWD/reports/windows.xml"
           cargo test --locked --release 2>&1 | Tee-Object -FilePath reports/rust.txt
           cargo build --locked --release --bin psflow
-      - name: Montar e abrir o binário de distribuição
+      - name: Package and launch the distribution binary
         shell: pwsh
         run: |
           python scripts/ci/package-windows.py --exe target/release/psflow.exe --native "$env:WORK/native" --engine "$env:WORK/sources/Veyra-2.2.2-source" --prefix "$env:WORK/v/installed/x64-windows" --prefix "$env:WORK/v/installed/x64-windows-static" --dovi "$env:WORK/dovi" --dovi-source "$env:WORK/dovi-src" --sdk "$env:WORK/dlss" --sdk "$env:WORK/nvof" --sdk "$env:WORK/nvenc" --sdk "$env:WORK/ffx" --sdk "$env:WORK/xess" --sdk "$env:WORK/amf" --sdk "$env:WORK/cuda/cuda_cudart-windows-x86_64-12.9.79-archive" --output package
-      - name: Registrar testes e tamanho do download
+      - name: Record test results and download size
         if: ${{ !cancelled() && hashFiles('reports/windows.xml') != '' }}
         shell: pwsh
         run: |
@@ -104,7 +104,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: resultados-windows
+          name: windows-results
           path: reports/
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

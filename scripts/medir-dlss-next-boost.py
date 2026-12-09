@@ -1,4 +1,4 @@
-"""Resume uma sessão por diretório, com stream.log e frames.log do mesmo teste."""
+"""Summarize each session using stream.log and frames.log from the same run."""
 
 import argparse
 import csv
@@ -15,7 +15,7 @@ def measure(directory):
     def single(pattern, text):
         values = set(re.findall(pattern, text, re.MULTILINE))
         if len(values) != 1:
-            raise ValueError(f"registro ausente ou ambíguo para {pattern}")
+            raise ValueError(f"missing or ambiguous log entry for {pattern}")
         return values.pop()
 
     target = single(r"Create DLSS \d+x\d+ -> (\d+x\d+) .*Success\) handle=non-null", log)
@@ -24,14 +24,14 @@ def measure(directory):
     capture = single(r"next-boost @source ([\da-fA-F]+) \d+ \d+ wgc window", log)
     generator = single(r"taking window ([\da-fA-F]+) at", frames)
     if len({int(handle, 16) for handle in (video, capture, generator)}) != 1:
-        raise ValueError("os registros pertencem a janelas diferentes")
+        raise ValueError("the logs describe different windows")
     if ("nvOFInit status=0" not in log or log.count("[frame-flow] state=closed") != 1
             or single(r"next-boost @mfg (\d+)\s*$", log) != "2"
             or "MSM FG 2x enabled" not in frames or "next-boost @error" in log):
-        raise ValueError("a sessão de DLSS com fluxo óptico e Next Boost 2× não foi confirmada")
+        raise ValueError("could not confirm DLSS with optical flow and Next Boost 2×")
     if any(5 <= float(t) <= 17 for t in re.findall(
             r"^\s*([\d.]+)\s+# .*output hidden", frames, re.MULTILINE)):
-        raise ValueError("a saída do gerador ficou oculta durante a medição")
+        raise ValueError("the generator output was hidden during measurement")
 
     timings = []
     for line in log.splitlines():
@@ -40,14 +40,14 @@ def measure(directory):
             if 240 <= int(row["processed"]) <= 1100:
                 timings.append(row)
     if len(timings) < 7 or any(float(row["gpuSrP95Ms"]) <= 0 for row in timings):
-        raise ValueError("amostras insuficientes com SR ativa")
+        raise ValueError("insufficient samples with super resolution active")
 
     presents = [(float(t), kind, float(lag)) for t, kind, lag in re.findall(
         r"^\s*([\d.]+)\s+[\d.]+ ms\s+(REAL|made)\s+\d+\s+([-\d.]+) ms", frames, re.MULTILINE
     ) if 5 <= float(t) <= 17]
     if (not presents or presents[-1][0] - presents[0][0] < 11.5
             or {kind for _, kind, _ in presents} != {"REAL", "made"}):
-        raise ValueError("trecho incompleto de apresentações reais e geradas")
+        raise ValueError("incomplete interval of real and generated presentations")
 
     elapsed = presents[-1][0] - presents[0][0]
     ready = statistics.median(float(row["gpuReadyP95Ms"]) for row in timings)
@@ -59,8 +59,8 @@ def measure(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("diretorios", nargs="+", type=Path)
-    directories = parser.parse_args().diretorios
+    parser.add_argument("directories", nargs="+", type=Path)
+    directories = parser.parse_args().directories
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("sessao", "alvo_dlss", "perfil_nvof", "gpu_ready_p95_ms",
                      "fps_reais", "fps_next_boost", "atraso_fase_mediano_ms"))

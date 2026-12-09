@@ -21,7 +21,7 @@ impl ResetScope {
     pub fn contains(self, field: &Field) -> bool {
         let group = if field.group == "Frame Generation" {
             Self::FrameGen
-        } else if field.group == "DLSS NR" || field.group.starts_with("Camada NR ") {
+        } else if field.group == "DLSS NR" || field.group.starts_with("NR layer ") {
             Self::Dlss
         } else {
             Self::Filters
@@ -63,8 +63,8 @@ pub fn schema() -> Vec<Field> {
         })
         .collect();
     for (path, label) in [
-        ("nextBoostHud", "Proteção do HUD"),
-        ("nextBoostLowDelay", "Fila · menor atraso"),
+        ("nextBoostHud", "HUD protection"),
+        ("nextBoostLowDelay", "Queue · lower latency"),
     ] {
         fields.push(Field {
             group: "Frame Generation",

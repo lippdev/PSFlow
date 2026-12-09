@@ -107,7 +107,6 @@ API void portal_attach_panel(Player* p,HWND panel){
     SetWindowLongPtrW(panel,GWL_STYLE,WS_POPUP|WS_CLIPCHILDREN);
     SetWindowLongPtrW(panel,GWL_EXSTYLE,(GetWindowLongPtrW(panel,GWL_EXSTYLE)|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE)&~WS_EX_APPWINDOW);
     SetWindowLongPtrW(panel,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(p->parent));
-    SetWindowTextW(panel,L"PSFlow - Ajustes rápidos");
     SetWindowPos(panel,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_HIDEWINDOW);
 }
 API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,int bottom){

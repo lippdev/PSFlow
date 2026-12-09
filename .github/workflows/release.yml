@@ -1,4 +1,4 @@
-name: Publicar versão
+name: Publish release
 
 on:
   workflow_call:
@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   publish:
-    name: Publicar pacote verificado
+    name: Publish verified package
     runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     timeout-minutes: 10
@@ -26,7 +26,7 @@ jobs:
         with:
           name: psflow-windows-x64
           path: package
-      - name: Conferir o SHA-256 e publicar pela versão do Cargo
+      - name: Verify SHA-256 and publish the Cargo version
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/publish.py package
