@@ -491,13 +491,7 @@ impl Portal {
                                 }
                             }
                             let backend = p.values[backend_index] as u32;
-                            let wanted = if playing
-                                && p.pending_internal.is_none()
-                                && p.presentation.opens_capture(state)
-                                && p.status == 2
-                                && effects & 15 <= 1
-                                && !native_fg_active
-                            {
+                            let multiplier = if p.presentation.shows_video(state) {
                                 next_boost_fg::requested_multiplier(
                                     backend,
                                     p.values[multiplier_index],
@@ -505,19 +499,22 @@ impl Portal {
                             } else {
                                 0
                             };
-                            let hwnd = if wanted != 0 {
+                            let hwnd = if multiplier > 0
+                                && playing
+                                && p.pending_internal.is_none()
+                                && p.presentation.opens_capture(state)
+                                && p.status == 2
+                                && effects & 15 <= 1
+                                && !native_fg_active
+                            {
                                 unsafe { portal_capture_window(p.media.0) }
                             } else {
                                 0
                             };
                             let options = p.next_boost_options(backend);
-                            if p.next_boost_fg.tick(
-                                &root,
-                                hwnd,
-                                if hwnd == 0 { 0 } else { wanted },
-                                backend,
-                                options,
-                            ) {
+                            if p.next_boost_fg
+                                .tick(&root, hwnd, multiplier, backend, options)
+                            {
                                 cx.notify();
                             }
                             if p.next_boost_fg.pid().is_none()
