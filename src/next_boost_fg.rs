@@ -197,6 +197,7 @@ pub struct NextBoostFg {
     options: Options,
     hud: Hud,
     low_delay: Applied,
+    balanced_fallback: bool,
     capture_hwnd: isize,
     source_confirmed: bool,
     pub final_fps: Option<u32>,
@@ -249,6 +250,9 @@ impl NextBoostFg {
     }
 
     pub fn queue_status(&self) -> &'static str {
+        if self.balanced_fallback {
+            return tr("Late frames · using the balanced queue");
+        }
         match self.low_delay {
             Applied::Off => "",
             Applied::Waiting => tr("Low-latency queue requested · awaiting confirmation"),
@@ -277,11 +281,22 @@ impl NextBoostFg {
             }
         }
         if self.source_confirmed
-            && self.low_delay == Applied::Waiting
+            && matches!(self.low_delay, Applied::Waiting | Applied::Active)
             && message.starts_with("[dlssg] pacing: ")
             && message.contains("(Queue target 0)")
         {
             self.low_delay = Applied::Active;
+            // The engine reports about five seconds per window. Ignore short startup samples.
+            if let Some((_, counts)) = message.split_once("(Queue target 0), ")
+                && let Some((counts, _)) = counts.split_once(" pairs came late")
+                && let Some((late, total)) = counts.split_once(" of ")
+                && let (Ok(late), Ok(total)) = (late.parse::<u32>(), total.parse::<u32>())
+                && total >= 100
+                && late <= total
+                && late >= total.div_ceil(4)
+            {
+                self.balanced_fallback = true;
+            }
         }
     }
 
@@ -411,8 +426,14 @@ impl NextBoostFg {
         hwnd: isize,
         wanted: u32,
         backend: u32,
-        options: Options,
+        mut options: Options,
     ) -> bool {
+        if wanted == 0 || !options.low_delay || backend != self.backend {
+            self.balanced_fallback = false;
+        }
+        if self.balanced_fallback {
+            options.low_delay = false;
+        }
         let changed = self.request_changed(wanted, backend, options)
             || (wanted > 0 && self.child.is_some() && hwnd != self.capture_hwnd);
         if self.child.is_none() && !changed {
@@ -716,6 +737,17 @@ mod tests {
             }
         }
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn low_delay_recovers_from_the_recorded_overload_only() {
+        let mut motion = NextBoostFg::default();
+        motion.source_confirmed = true;
+        motion.low_delay = Applied::Active;
+        motion.accept_diagnostic("[dlssg] pacing: test (Queue target 0), 3 of 301 pairs came late, 0 frames in between passed over");
+        assert!(!motion.balanced_fallback);
+        motion.accept_diagnostic("[dlssg] pacing: test (Queue target 0), 108 of 274 pairs came late, 8 frames in between passed over");
+        assert!(motion.balanced_fallback);
     }
 
     #[test]

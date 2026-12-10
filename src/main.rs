@@ -148,6 +148,7 @@ struct Portal {
     updates: updates::Updates,
     connection_wave: Entity<connection_wave::ConnectionWave>,
     next_boost_fg: next_boost_fg::NextBoostFg,
+    pending_internal: Option<f32>,
     media: Rc<Media>,
     local_preview: bool,
     presentation: Presentation,
@@ -479,6 +480,7 @@ impl Portal {
                             }
                             let backend = p.values[backend_index] as u32;
                             let wanted = if playing
+                                && p.pending_internal.is_none()
                                 && p.presentation.opens_capture(state)
                                 && p.status == 2
                                 && effects & 15 <= 1
@@ -504,6 +506,14 @@ impl Portal {
                                 backend,
                                 options,
                             ) {
+                                cx.notify();
+                            }
+                            if p.next_boost_fg.pid().is_none()
+                                && let Some(target) = p.pending_internal.take()
+                            {
+                                let delta = (target - p.values[backend_index])
+                                    / p.fields[backend_index].step;
+                                p.change_setting(backend_index, delta, cx);
                                 cx.notify();
                             }
                             if effects != p.effect_status {
@@ -577,6 +587,7 @@ impl Portal {
             updates: Default::default(),
             connection_wave: cx.new(|_| connection_wave::ConnectionWave::new()),
             next_boost_fg: Default::default(),
+            pending_internal: None,
             media: Rc::new(media),
             local_preview: preview.is_some(),
             presentation: if preview.is_some() {
@@ -1183,87 +1194,83 @@ impl Portal {
                     Err(err) => self.notice = msg!("Could not save the bitrate: {err}", err = err),
                 }
             }
-            Action::Change(i, d) => {
-                let f = &self.fields[i];
-                let old = self.values.clone();
-                self.values[i] =
-                    ((old[i] + d * f.step).clamp(f.min, f.max) * 10000.).round() / 10000.;
-                quality::normalize(&self.fields, &mut self.values);
-                session_event(&format!(
-                    "request={} previous={} requested={}",
-                    f.path, old[i], self.values[i]
-                ));
-                self.feedback = None;
-                self.feedback_text.clear();
-                let backend = self.setting_value("frameGenerationBackend") as u32;
-                if backend < next_boost_fg::FIRST_EXTERNAL
-                    && self.setting_value("multiplier") > 1.
-                    && self.next_boost_fg.pid().is_some()
-                {
-                    self.values = old;
-                    self.notice =
-                        tr("Turn off Next Boost capture before enabling an internal generator.")
-                            .into();
-                    cx.notify();
-                    return;
-                }
-                if backend >= next_boost_fg::FIRST_EXTERNAL
-                    && (f.path == "frameGenerationBackend"
-                        || (f.path == "multiplier" && self.values[i] > 1.))
-                    && let Err(reason) = next_boost_fg::runtime(backend)
-                {
-                    self.values = old;
-                    self.notice = tr(reason).into();
-                    cx.notify();
-                    return;
-                }
-                if self.presentation == Presentation::Pip
-                    && matches!(
-                        f.path,
-                        "frameGenerationBackend" | "multiplier" | "finalFpsOnly"
-                    )
-                    && next_boost_fg::requested_multiplier(
-                        backend,
-                        self.setting_value("multiplier"),
-                    ) > 0
-                {
-                    session_event("next-boost request-rejected reason=pip");
-                    self.values = old;
-                    self.notice = tr(NEXT_BOOST_IN_PIP).into();
-                    cx.notify();
-                    return;
-                }
-                let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
-                if !capture_option && !submit_quality(self.media.0, &self.values) {
-                    session_event(&format!(
-                        "effect={} result=rejected retained={}",
-                        f.path, old[i]
-                    ));
-                    self.values = old;
-                    self.notice = tr("These settings cannot be used together.").into();
-                } else {
-                    if !capture_option && matches!(self.status, 2..=3) {
-                        self.feedback = Some((i, std::time::Instant::now()));
-                        self.feedback_text = tr("Applying…").into();
-                    }
-                    if let Err(e) = preferences::quality_json(
-                        &self.quality_file,
-                        self.fields
-                            .iter()
-                            .map(|f| f.path)
-                            .zip(self.values.iter().copied()),
-                    )
-                    .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
-                    {
-                        self.notice = msg!("Could not save settings: {e}", e = e);
-                    }
-                }
-            }
+            Action::Change(i, d) => self.change_setting(i, d, cx),
         }
         cx.notify();
     }
 
+    fn change_setting(&mut self, i: usize, d: f32, cx: &mut Context<Self>) {
+        let f = &self.fields[i];
+        let old = self.values.clone();
+        self.values[i] = ((old[i] + d * f.step).clamp(f.min, f.max) * 10000.).round() / 10000.;
+        quality::normalize(&self.fields, &mut self.values);
+        session_event(&format!(
+            "request={} previous={} requested={}",
+            f.path, old[i], self.values[i]
+        ));
+        self.feedback = None;
+        self.feedback_text.clear();
+        let backend = self.setting_value("frameGenerationBackend") as u32;
+        if f.path == "frameGenerationBackend" {
+            self.pending_internal = None;
+            if backend < next_boost_fg::FIRST_EXTERNAL && self.next_boost_fg.pid().is_some() {
+                self.pending_internal = Some(self.values[i]);
+                self.values = old;
+                return;
+            }
+        }
+        if backend >= next_boost_fg::FIRST_EXTERNAL
+            && (f.path == "frameGenerationBackend"
+                || (f.path == "multiplier" && self.values[i] > 1.))
+            && let Err(reason) = next_boost_fg::runtime(backend)
+        {
+            self.values = old;
+            self.notice = tr(reason).into();
+            cx.notify();
+            return;
+        }
+        if self.presentation == Presentation::Pip
+            && matches!(
+                f.path,
+                "frameGenerationBackend" | "multiplier" | "finalFpsOnly"
+            )
+            && next_boost_fg::requested_multiplier(backend, self.setting_value("multiplier")) > 0
+        {
+            session_event("next-boost request-rejected reason=pip");
+            self.values = old;
+            self.notice = tr(NEXT_BOOST_IN_PIP).into();
+            cx.notify();
+            return;
+        }
+        let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
+        if !capture_option && !submit_quality(self.media.0, &self.values) {
+            session_event(&format!(
+                "effect={} result=rejected retained={}",
+                f.path, old[i]
+            ));
+            self.values = old;
+            self.notice = tr("These settings cannot be used together.").into();
+        } else {
+            if !capture_option && matches!(self.status, 2..=3) {
+                self.feedback = Some((i, std::time::Instant::now()));
+                self.feedback_text = tr("Applying…").into();
+            }
+            if let Err(e) = preferences::quality_json(
+                &self.quality_file,
+                self.fields
+                    .iter()
+                    .map(|f| f.path)
+                    .zip(self.values.iter().copied()),
+            )
+            .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
+            {
+                self.notice = msg!("Could not save settings: {e}", e = e);
+            }
+        }
+    }
+
     fn restore_video(&mut self, scope: ResetScope) {
+        self.pending_internal = None;
         if self.media.0.is_null() {
             self.notice =
                 tr("The video engine is unavailable. Your settings are unchanged.").into();

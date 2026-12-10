@@ -72,6 +72,9 @@ def notices(stage, args):
 
 
 def smoke(stage, version):
+    identity = json.loads((stage / "runtime_local/config/ngx-local.json").read_text("utf-8"))
+    if not identity.get("ngxProjectId") or not identity.get("engineVersion"):
+        raise ValueError("Missing NGX engine identity")
     env = {**os.environ, "PATH": str(Path(os.environ["SystemRoot"]) / "System32")}
     actual = subprocess.check_output([stage / "psflow.exe", "--version"], cwd=stage, env=env, text=True).strip()
     if actual != f"PSFlow {version}":
@@ -102,6 +105,9 @@ def package(args):
         stage = Path(directory)
         shutil.copy2(args.exe, stage / "psflow.exe")
         shutil.copy2(args.native / "portal_media.dll", stage)
+        config = stage / "runtime_local/config"
+        config.mkdir(parents=True)
+        shutil.copy2(ROOT / "assets/ngx-local.json", config)
         copy_media_libraries(stage, [*(p / "bin" for p in args.prefix), args.dovi / "bin"])
         shaders = args.native / "veyra/shaders"
         for shader in shaders.rglob("*.dxil"):

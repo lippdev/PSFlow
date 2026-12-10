@@ -2,7 +2,7 @@
 
 [English](frame-gen-next-boost.md) · **Português (Brasil)**
 
-Em **Frame Generation → Externo · Captura Next Boost**, os ajustes **Proteção do HUD** e **Fila · menor atraso** também aparecem nos Ajustes rápidos do player. Mudar um deles reinicia a captura e não ativa FG interno. Se for voltar ao FG interno, desligue a captura primeiro. O PiP continua incompatível com a captura ativa ou iniciando.
+Em **Frame Generation → Externo · Captura Next Boost**, os ajustes **Proteção do HUD** e **Fila · menor atraso** também aparecem nos Ajustes rápidos do player. Mudar um deles reinicia a captura e não ativa FG interno. Ao selecionar o modo interno, o player encerra a captura externa antes de ativar o gerador. Se a fila curta atrasar pelo menos um quarto dos pares em uma amostra de 100 ou mais, o player passa para a fila equilibrada. O PiP continua incompatível com a captura ativa ou iniciando.
 
 O player solicita VSync a cada atualização do monitor (`sync=2`) na saída dos geradores externos. No motor 1.1.1 a opção de fila continua independente. Em teste com o monitor a 240 Hz e captura WGC a 3×, Next Boost FG e NVIDIA DLSS MFG confirmaram VSync, limite de 232 apresentações por segundo e no máximo um quadro na fila com **Fila · menor atraso** ligada.
 
