@@ -197,6 +197,7 @@ pub struct NextBoostFg {
     options: Options,
     hud: Hud,
     low_delay: Applied,
+    balanced_fallback: bool,
     capture_hwnd: isize,
     source_confirmed: bool,
     pub final_fps: Option<u32>,
@@ -214,7 +215,7 @@ impl NextBoostFg {
         self.requested != wanted
             || (wanted > 0 && (backend != self.backend || options != self.options))
     }
-    pub fn blocks_pip(
+    pub fn blocks_pause(
         &self,
         wanted: u32,
         backend: u32,
@@ -249,6 +250,9 @@ impl NextBoostFg {
     }
 
     pub fn queue_status(&self) -> &'static str {
+        if self.balanced_fallback {
+            return tr("Late frames · using the balanced queue");
+        }
         match self.low_delay {
             Applied::Off => "",
             Applied::Waiting => tr("Low-latency queue requested · awaiting confirmation"),
@@ -277,11 +281,22 @@ impl NextBoostFg {
             }
         }
         if self.source_confirmed
-            && self.low_delay == Applied::Waiting
+            && matches!(self.low_delay, Applied::Waiting | Applied::Active)
             && message.starts_with("[dlssg] pacing: ")
             && message.contains("(Queue target 0)")
         {
             self.low_delay = Applied::Active;
+            // The engine reports about five seconds per window. Ignore short startup samples.
+            if let Some((_, counts)) = message.split_once("(Queue target 0), ")
+                && let Some((counts, _)) = counts.split_once(" pairs came late")
+                && let Some((late, total)) = counts.split_once(" of ")
+                && let (Ok(late), Ok(total)) = (late.parse::<u32>(), total.parse::<u32>())
+                && total >= 100
+                && late <= total
+                && late >= total.div_ceil(4)
+            {
+                self.balanced_fallback = true;
+            }
         }
     }
 
@@ -409,10 +424,18 @@ impl NextBoostFg {
         &mut self,
         root: &Path,
         hwnd: isize,
-        wanted: u32,
+        session_multiplier: u32,
         backend: u32,
-        options: Options,
+        mut options: Options,
     ) -> bool {
+        if session_multiplier == 0 || !options.low_delay || backend != self.backend {
+            self.balanced_fallback = false;
+        }
+        if self.balanced_fallback {
+            options.low_delay = false;
+        }
+        // PiP suspends capture by withholding the window, while the session keeps its queue policy.
+        let wanted = if hwnd == 0 { 0 } else { session_multiplier };
         let changed = self.request_changed(wanted, backend, options)
             || (wanted > 0 && self.child.is_some() && hwnd != self.capture_hwnd);
         if self.child.is_none() && !changed {
@@ -599,11 +622,42 @@ mod tests {
     fn missing_capture_target_never_starts_a_picker() {
         let mut motion = NextBoostFg::default();
         let options = Options::default();
-        assert!(motion.tick(Path::new("."), 0, 4, 9, options));
+        assert!(!motion.tick(Path::new("."), 0, 4, 9, options));
         assert!(motion.child.is_none());
         assert!(!motion.tick(Path::new("."), 0, 4, 9, options));
-        assert!(motion.tick(Path::new("."), 0, 0, 9, options));
+        assert!(!motion.tick(Path::new("."), 0, 0, 9, options));
         assert_eq!(motion.status, Status::Idle);
+    }
+
+    #[test]
+    fn suspending_capture_keeps_queue_recovery_until_disabled_or_reconfigured() {
+        let options = Options {
+            low_delay: true,
+            ..Options::default()
+        };
+        let mut motion = NextBoostFg::default();
+        motion.backend = 9;
+        motion.requested = 2;
+        motion.balanced_fallback = true;
+        motion.tick(Path::new("."), 0, 2, 9, options);
+        assert_eq!(motion.status, Status::Idle);
+        assert_eq!(motion.requested, 0);
+        assert!(motion.balanced_fallback);
+        assert!(!motion.options.low_delay);
+        for (multiplier, backend, low_delay) in [(0, 9, true), (2, 10, true), (2, 9, false)] {
+            motion.balanced_fallback = true;
+            motion.tick(
+                Path::new("."),
+                0,
+                multiplier,
+                backend,
+                Options {
+                    low_delay,
+                    ..options
+                },
+            );
+            assert!(!motion.balanced_fallback);
+        }
     }
 
     #[test]
@@ -614,17 +668,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_pending_request_with_a_runtime_blocks_pip_before_spawn() {
+    fn only_a_pending_request_with_a_runtime_blocks_pause_before_spawn() {
         let mut motion = NextBoostFg::default();
         let options = Options::default();
-        assert!(motion.blocks_pip(2, 9, options, || true));
-        assert!(!motion.blocks_pip(2, 9, options, || false));
-        assert!(!motion.blocks_pip(0, 9, options, || panic!("capture is off")));
+        assert!(motion.blocks_pause(2, 9, options, || true));
+        assert!(!motion.blocks_pause(2, 9, options, || false));
+        assert!(!motion.blocks_pause(0, 9, options, || panic!("capture is off")));
         motion.requested = 2;
         motion.backend = 9;
-        assert!(!motion.blocks_pip(2, 9, options, || panic!("unchanged request")));
-        assert!(motion.blocks_pip(3, 9, options, || true));
-        assert!(motion.blocks_pip(
+        assert!(!motion.blocks_pause(2, 9, options, || panic!("unchanged request")));
+        assert!(motion.blocks_pause(3, 9, options, || true));
+        assert!(motion.blocks_pause(
             2,
             9,
             Options {
@@ -716,6 +770,17 @@ mod tests {
             }
         }
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn low_delay_recovers_from_the_recorded_overload_only() {
+        let mut motion = NextBoostFg::default();
+        motion.source_confirmed = true;
+        motion.low_delay = Applied::Active;
+        motion.accept_diagnostic("[dlssg] pacing: test (Queue target 0), 3 of 301 pairs came late, 0 frames in between passed over");
+        assert!(!motion.balanced_fallback);
+        motion.accept_diagnostic("[dlssg] pacing: test (Queue target 0), 108 of 274 pairs came late, 8 frames in between passed over");
+        assert!(motion.balanced_fallback);
     }
 
     #[test]

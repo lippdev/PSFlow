@@ -11,6 +11,7 @@ mod player;
 mod preferences;
 mod quality;
 mod setup;
+mod stream_video;
 mod typography;
 mod updates;
 
@@ -40,10 +41,7 @@ const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
 const DEFAULT_FG_TOGGLE_MULTIPLIER: f32 = 2.;
-const PIP_NEXT_BOOST: &str =
-    "Picture-in-picture is unavailable while Next Boost is starting or running.";
 const PIP_OLD_BRIDGE: &str = "This video engine does not support picture-in-picture.";
-const NEXT_BOOST_IN_PIP: &str = "Expand the video to enable Next Boost.";
 use gpui::{prelude::*, *};
 use player::{PipRect, PipTick, PlaybackPause, Presentation};
 use quality::ResetScope;
@@ -54,7 +52,14 @@ unsafe extern "C" {
     fn portal_login(media: *mut c_void, pin: *const std::ffi::c_char);
     fn portal_new(parent: isize, log: *const u16) -> *mut c_void;
     fn portal_free(media: *mut c_void);
-    fn portal_open(media: *mut c_void, file: *const u16, wake: bool, bitrate_kbps: u32) -> i32;
+    fn portal_open_video(
+        media: *mut c_void,
+        file: *const u16,
+        wake: bool,
+        bitrate_kbps: u32,
+        height: u32,
+        codec: u32,
+    ) -> i32;
     fn portal_preview(media: *mut c_void, file: *const u16) -> bool;
     fn portal_capture_window(media: *mut c_void) -> isize;
     fn portal_stop(media: *mut c_void);
@@ -99,6 +104,7 @@ enum Page {
 }
 #[derive(Clone, Copy)]
 enum Action {
+    StreamVideo(stream_video::Control, usize),
     CaptureCadence,
     OpenReport,
     CloseQuick,
@@ -148,6 +154,7 @@ struct Portal {
     updates: updates::Updates,
     connection_wave: Entity<connection_wave::ConnectionWave>,
     next_boost_fg: next_boost_fg::NextBoostFg,
+    pending_internal: Option<f32>,
     media: Rc<Media>,
     local_preview: bool,
     presentation: Presentation,
@@ -158,6 +165,7 @@ struct Portal {
     profile: PathBuf,
     quality_file: PathBuf,
     bitrate_file: PathBuf,
+    stream_video: stream_video::StreamVideo,
     language_file: PathBuf,
     bitrate: u32,
     main_window: WindowHandle<Portal>,
@@ -258,6 +266,7 @@ impl Portal {
             .and_then(|value| value.trim().parse().ok())
             .filter(|value| BITRATES.contains(value))
             .unwrap_or(DEFAULT_BITRATE);
+        let mut stream_video = stream_video::StreamVideo::defaults();
         let fields = quality::schema();
         let mut values: Vec<_> = fields.iter().map(|f| f.initial).collect();
         let media = Media(unsafe {
@@ -275,6 +284,7 @@ impl Portal {
             notice = tr("The video surface is unavailable.").into()
         } else {
             if let Ok(saved) = preferences::read_quality(&quality_file) {
+                stream_video.load(&saved);
                 for (value, field) in values.iter_mut().zip(&fields) {
                     if let Some(v) = saved.get(field.path).and_then(|entry| entry.as_f64()) {
                         *value = v as f32;
@@ -407,7 +417,10 @@ impl Portal {
                                 if let (Presentation::Pip, Some(tick)) =
                                     (p.presentation, p.pip_tick)
                                 {
-                                    if let Some(rect) = p.pip_rect {
+                                    if p.next_boost_fg.pid().is_some() {
+                                        // Keep the capture HWND top-level until its owner exits.
+                                        portal_tick(p.media.0, 0, false)
+                                    } else if let Some(rect) = p.pip_rect {
                                         tick(
                                             p.media.0,
                                             rect.x,
@@ -478,12 +491,7 @@ impl Portal {
                                 }
                             }
                             let backend = p.values[backend_index] as u32;
-                            let wanted = if playing
-                                && p.presentation.opens_capture(state)
-                                && p.status == 2
-                                && effects & 15 <= 1
-                                && !native_fg_active
-                            {
+                            let multiplier = if p.presentation.shows_video(state) {
                                 next_boost_fg::requested_multiplier(
                                     backend,
                                     p.values[multiplier_index],
@@ -491,19 +499,30 @@ impl Portal {
                             } else {
                                 0
                             };
-                            let hwnd = if wanted != 0 {
+                            let hwnd = if multiplier > 0
+                                && playing
+                                && p.pending_internal.is_none()
+                                && p.presentation.opens_capture(state)
+                                && p.status == 2
+                                && effects & 15 <= 1
+                                && !native_fg_active
+                            {
                                 unsafe { portal_capture_window(p.media.0) }
                             } else {
                                 0
                             };
                             let options = p.next_boost_options(backend);
-                            if p.next_boost_fg.tick(
-                                &root,
-                                hwnd,
-                                if hwnd == 0 { 0 } else { wanted },
-                                backend,
-                                options,
-                            ) {
+                            if p.next_boost_fg
+                                .tick(&root, hwnd, multiplier, backend, options)
+                            {
+                                cx.notify();
+                            }
+                            if p.next_boost_fg.pid().is_none()
+                                && let Some(target) = p.pending_internal.take()
+                            {
+                                let delta = (target - p.values[backend_index])
+                                    / p.fields[backend_index].step;
+                                p.change_setting(backend_index, delta, cx);
                                 cx.notify();
                             }
                             if effects != p.effect_status {
@@ -577,6 +596,7 @@ impl Portal {
             updates: Default::default(),
             connection_wave: cx.new(|_| connection_wave::ConnectionWave::new()),
             next_boost_fg: Default::default(),
+            pending_internal: None,
             media: Rc::new(media),
             local_preview: preview.is_some(),
             presentation: if preview.is_some() {
@@ -591,6 +611,7 @@ impl Portal {
             profile,
             quality_file,
             bitrate_file,
+            stream_video,
             language_file,
             bitrate,
             main_window: window.window_handle().downcast().unwrap(),
@@ -723,7 +744,10 @@ impl Portal {
             w,
             matches!(
                 action,
-                Action::Bitrate(_) | Action::ChooseSetting(..) | Action::Language(_)
+                Action::Bitrate(_)
+                    | Action::StreamVideo(..)
+                    | Action::ChooseSetting(..)
+                    | Action::Language(_)
             ),
         );
         if Window::window_handle(w) != self.main_window.into() {
@@ -886,12 +910,6 @@ impl Portal {
                     session_event("presentation=pip-unavailable reason=missing-export");
                     self.pip_notice = true;
                     self.notice = tr(PIP_OLD_BRIDGE).into();
-                    self.leave_at = None;
-                    self.set_quick_open(true, false);
-                } else if self.next_boost_blocks_pip() {
-                    session_event("presentation=pip-unavailable reason=next-boost");
-                    self.pip_notice = true;
-                    self.notice = tr(PIP_NEXT_BOOST).into();
                     self.leave_at = None;
                     self.set_quick_open(true, false);
                 } else {
@@ -1135,7 +1153,14 @@ impl Portal {
                     self.act(Action::Page(Page::Pair), w, cx);
                     return;
                 } else if unsafe {
-                    portal_open(self.media.0, file.as_ptr(), wake, self.bitrate * 1000)
+                    portal_open_video(
+                        self.media.0,
+                        file.as_ptr(),
+                        wake,
+                        self.bitrate * 1000,
+                        self.stream_video.height,
+                        self.stream_video.codec,
+                    )
                 } != 0
                 {
                     self.notice = tr("Could not reach the PS5.").into()
@@ -1169,6 +1194,15 @@ impl Portal {
                 self.presentation = Presentation::Hidden;
                 self.pip_rect = None;
             }
+            Action::StreamVideo(control, option) => {
+                let next = self.stream_video.choose(control, option);
+                match preferences::quality_json(&self.quality_file, next.entries().into_iter())
+                    .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
+                {
+                    Ok(()) => self.stream_video = next,
+                    Err(err) => self.notice = msg!("Could not save settings: {e}", e = err),
+                }
+            }
             Action::Bitrate(requested) => {
                 match std::fs::write(&self.bitrate_file, requested.to_string()) {
                     Ok(()) => {
@@ -1183,87 +1217,70 @@ impl Portal {
                     Err(err) => self.notice = msg!("Could not save the bitrate: {err}", err = err),
                 }
             }
-            Action::Change(i, d) => {
-                let f = &self.fields[i];
-                let old = self.values.clone();
-                self.values[i] =
-                    ((old[i] + d * f.step).clamp(f.min, f.max) * 10000.).round() / 10000.;
-                quality::normalize(&self.fields, &mut self.values);
-                session_event(&format!(
-                    "request={} previous={} requested={}",
-                    f.path, old[i], self.values[i]
-                ));
-                self.feedback = None;
-                self.feedback_text.clear();
-                let backend = self.setting_value("frameGenerationBackend") as u32;
-                if backend < next_boost_fg::FIRST_EXTERNAL
-                    && self.setting_value("multiplier") > 1.
-                    && self.next_boost_fg.pid().is_some()
-                {
-                    self.values = old;
-                    self.notice =
-                        tr("Turn off Next Boost capture before enabling an internal generator.")
-                            .into();
-                    cx.notify();
-                    return;
-                }
-                if backend >= next_boost_fg::FIRST_EXTERNAL
-                    && (f.path == "frameGenerationBackend"
-                        || (f.path == "multiplier" && self.values[i] > 1.))
-                    && let Err(reason) = next_boost_fg::runtime(backend)
-                {
-                    self.values = old;
-                    self.notice = tr(reason).into();
-                    cx.notify();
-                    return;
-                }
-                if self.presentation == Presentation::Pip
-                    && matches!(
-                        f.path,
-                        "frameGenerationBackend" | "multiplier" | "finalFpsOnly"
-                    )
-                    && next_boost_fg::requested_multiplier(
-                        backend,
-                        self.setting_value("multiplier"),
-                    ) > 0
-                {
-                    session_event("next-boost request-rejected reason=pip");
-                    self.values = old;
-                    self.notice = tr(NEXT_BOOST_IN_PIP).into();
-                    cx.notify();
-                    return;
-                }
-                let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
-                if !capture_option && !submit_quality(self.media.0, &self.values) {
-                    session_event(&format!(
-                        "effect={} result=rejected retained={}",
-                        f.path, old[i]
-                    ));
-                    self.values = old;
-                    self.notice = tr("These settings cannot be used together.").into();
-                } else {
-                    if !capture_option && matches!(self.status, 2..=3) {
-                        self.feedback = Some((i, std::time::Instant::now()));
-                        self.feedback_text = tr("Applying…").into();
-                    }
-                    if let Err(e) = preferences::quality_json(
-                        &self.quality_file,
-                        self.fields
-                            .iter()
-                            .map(|f| f.path)
-                            .zip(self.values.iter().copied()),
-                    )
-                    .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
-                    {
-                        self.notice = msg!("Could not save settings: {e}", e = e);
-                    }
-                }
-            }
+            Action::Change(i, d) => self.change_setting(i, d, cx),
         }
         cx.notify();
     }
 
+    fn change_setting(&mut self, i: usize, d: f32, cx: &mut Context<Self>) {
+        let f = &self.fields[i];
+        let old = self.values.clone();
+        self.values[i] = ((old[i] + d * f.step).clamp(f.min, f.max) * 10000.).round() / 10000.;
+        quality::normalize(&self.fields, &mut self.values);
+        session_event(&format!(
+            "request={} previous={} requested={}",
+            f.path, old[i], self.values[i]
+        ));
+        self.feedback = None;
+        self.feedback_text.clear();
+        let backend = self.setting_value("frameGenerationBackend") as u32;
+        if f.path == "frameGenerationBackend" {
+            self.pending_internal = None;
+            if backend < next_boost_fg::FIRST_EXTERNAL && self.next_boost_fg.pid().is_some() {
+                self.pending_internal = Some(self.values[i]);
+                self.values = old;
+                return;
+            }
+        }
+        if backend >= next_boost_fg::FIRST_EXTERNAL
+            && (f.path == "frameGenerationBackend"
+                || (f.path == "multiplier" && self.values[i] > 1.))
+            && let Err(reason) = next_boost_fg::runtime(backend)
+        {
+            self.values = old;
+            self.notice = tr(reason).into();
+            cx.notify();
+            return;
+        }
+        let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
+        if !capture_option && !submit_quality(self.media.0, &self.values) {
+            session_event(&format!(
+                "effect={} result=rejected retained={}",
+                f.path, old[i]
+            ));
+            self.values = old;
+            self.notice = tr("These settings cannot be used together.").into();
+        } else {
+            if !capture_option && matches!(self.status, 2..=3) {
+                self.feedback = Some((i, std::time::Instant::now()));
+                self.feedback_text = tr("Applying…").into();
+            }
+            if let Err(e) = preferences::quality_json(
+                &self.quality_file,
+                self.fields
+                    .iter()
+                    .map(|f| f.path)
+                    .zip(self.values.iter().copied()),
+            )
+            .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
+            {
+                self.notice = msg!("Could not save settings: {e}", e = e);
+            }
+        }
+    }
+
     fn restore_video(&mut self, scope: ResetScope) {
+        self.pending_internal = None;
         if self.media.0.is_null() {
             self.notice =
                 tr("The video engine is unavailable. Your settings are unchanged.").into();
@@ -1275,7 +1292,13 @@ impl Portal {
             self.fields
                 .iter()
                 .zip(&next)
-                .filter_map(|(f, &v)| scope.contains(f).then_some((f.path, v))),
+                .filter_map(|(f, &v)| scope.contains(f).then_some((f.path, v)))
+                .chain(
+                    stream_video::StreamVideo::defaults()
+                        .entries()
+                        .into_iter()
+                        .filter(|_| scope == ResetScope::All),
+                ),
         );
         let bandwidth =
             (scope == ResetScope::All).then_some((self.bitrate_file.as_path(), DEFAULT_BITRATE));
@@ -1299,6 +1322,7 @@ impl Portal {
                     self.previous_multiplier = DEFAULT_FG_TOGGLE_MULTIPLIER;
                 }
                 if scope == ResetScope::All {
+                    self.stream_video = stream_video::StreamVideo::defaults();
                     self.bitrate = DEFAULT_BITRATE;
                     msg!(
                         "Video defaults saved. The {DEFAULT_BITRATE} Mbps limit takes effect on the next connection.",
@@ -1355,10 +1379,10 @@ impl Portal {
         !self.media.0.is_null()
             && matches!(self.status, 2 | 3)
             && self.playback_pause.is_some()
-            && !self.next_boost_blocks_pip()
+            && !self.next_boost_blocks_pause()
     }
 
-    fn next_boost_blocks_pip(&self) -> bool {
+    fn next_boost_blocks_pause(&self) -> bool {
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let wanted = if self.presentation.opens_capture(self.status) {
             next_boost_fg::requested_multiplier(backend, self.setting_value("multiplier"))
@@ -1366,7 +1390,7 @@ impl Portal {
             0
         };
         self.next_boost_fg
-            .blocks_pip(wanted, backend, self.next_boost_options(backend), || {
+            .blocks_pause(wanted, backend, self.next_boost_options(backend), || {
                 next_boost_fg::runtime(backend).is_ok()
             })
     }
@@ -2362,8 +2386,8 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .child(self.console_card(width, split, cx))
-                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.console_card(width, cx))
+                        .child(self.streaming_card(cx))
                         .child(self.overview_footer(cx)),
                 );
             }
@@ -2382,8 +2406,8 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(width, split, cx))
-                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.console_card(width, cx))
+                        .child(self.streaming_card(cx))
                         .child(self.overview_footer(cx));
                 }
             }

@@ -3,6 +3,12 @@
 #include <algorithm>
 
 namespace psflow {
+inline veyra::remoteplay::Codec sessionCodec(veyra::remoteplay::Codec saved, bool useAvc) {
+    using veyra::remoteplay::Codec;
+    if (useAvc) return Codec::H264;
+    return saved == Codec::H264 ? Codec::H265 : saved;
+}
+
 // Shared with Rust through portal_reception_stats_v1. Rates cover the last second of video.
 struct ReceptionStats {
     uint64_t lostFrames, receivedBps;

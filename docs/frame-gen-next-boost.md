@@ -2,12 +2,12 @@
 
 **English** · [Português (Brasil)](frame-gen-next-boost.pt-BR.md)
 
-Under **Frame Generation → External · Next Boost**, you can enable **HUD protection** or the **Low-latency queue**. Both controls also appear in the player’s quick settings. Changing either restarts capture. Turn capture off before switching to an internal generator. Picture-in-picture requires external capture to be stopped.
+Under **Frame Generation → External · Next Boost**, you can enable **HUD protection** or the **Low-latency queue**. Both controls also appear in the player’s quick settings. Changing either restarts capture. Selecting an internal generator stops external capture before applying the new mode. Entering picture-in-picture pauses Next Boost. Expanding the playing video resumes capture with the selected generator and multiplier.
 
 PSFlow requests VSync on every monitor refresh (`sync=2`). Engine 1.1.1 handles queue depth independently. In a 240 Hz monitor test with 3× WGC capture, Next Boost FG and NVIDIA DLSS MFG confirmed VSync, a cap of 232 presentations/s and at most one queued frame with the low-latency option enabled.
 
 - **HUD protection** requests `hud_ai=1`. The shared compositor detects HUD elements across a captured pair and can copy matching pixels from the nearest real frame into synthetic frames. The panel reports **Applied** only after the engine confirms the expected WGC window, generation above 1× and a positive composition count. After 25 seconds without confirmation it reports **Requested · composition unconfirmed**. A later positive report can still confirm it. An unrecognized engine hash, missing dependencies or an engine error can make protection unavailable. The count describes compositions and cannot establish their visual quality.
-- **Low-latency queue** requests `queue=0` in place of the balanced `queue=1`. Output scheduling uses the median recent cost. Under load a shorter queue can reduce smoothness. The panel confirms Queue 0 only when the engine reports the active phase target. This setting measures neither controller latency nor a new synthetic-only deadline policy.
+- **Low-latency queue** requests `queue=0` in place of the balanced `queue=1`. Output scheduling uses the median recent cost. If at least a quarter of 100 or more pairs arrive late in one engine report, PSFlow restarts capture with the balanced queue. Toggling low latency off and on retries the short queue. The panel confirms Queue 0 only when the engine reports the active phase target. This setting measures neither controller latency nor a new synthetic-only deadline policy.
 
 ## Engine protocol
 

@@ -4,7 +4,7 @@
 
 Jogue o seu PlayStation 5 no PC por Remote Play. O PSFlow recebe o vídeo pela rede local e usa a GPU do Windows para processar a imagem. Durante a partida, você pode ajustar a super-resolução e acompanhar quanto vídeo está chegando do console.
 
-[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.4/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.4.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.5/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.5.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![Tela inicial do PSFlow com o vínculo do PlayStation 5 e os controles de qualidade da imagem](docs/images/visao-geral.png)
 
@@ -17,6 +17,8 @@ O aplicativo abre em inglês. Para usar português, abra **Settings → Language
 3. No PSFlow, escolha **Vincular console**. Selecione o PS5 encontrado ou informe o IP. Digite o Account ID da sua conta PSN e os oito dígitos exibidos na TV. Depois do vínculo, use **Conectar**. O Windows protege o perfil salvo em `%LOCALAPPDATA%\PortalPS5`.
 
 Para conhecer o player com um vídeo do PC, use **Visão geral → Testar vídeo local**. Você também pode executar `psflow.exe --test-video "C:/videos/teste.mp4"`. Esse modo tem preferências e registros próprios. [Teste com vídeo local](docs/teste-local-windows.md)
+
+Antes de conectar, escolha a resolução da transmissão (720p ou 1080p), o codec (H.265 ou H.264), a faixa dinâmica e o bitrate. HDR requer H.265. O PSFlow lembra suas escolhas na próxima conexão.
 
 ## Atualizações e feedback
 
@@ -32,7 +34,7 @@ Em **Configurações → Enviar feedback no GitHub**, o navegador abre uma nova 
 | **Transmissão** | Mostra bitrate recebido no último segundo, limite da conexão, FPS recebidos e decodificados e quadros perdidos desde o início da sessão. Alterar o seletor salva o limite para a próxima conexão. |
 | **Conexão instável** | Aparece sobre o vídeo quando há perdas ou interrupções na chegada dos quadros. Desaparece após três segundos de recepção estável. |
 | **F11** | Alterna a tela cheia sem bordas. |
-| **F9** | Volta ao painel com o vídeo em PiP quando a captura externa está desativada. Use **Expandir** para voltar ao player. |
+| **F9** | Volta ao painel com o vídeo em PiP e pausa a captura externa até você expandir o vídeo. Use **Expandir** para voltar ao player. |
 | **Espaço** | Pausa ou retoma o vídeo quando o motor permite. O quadro atual continua visível durante a pausa. |
 
 Na lateral, **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor e depois o painel.

@@ -4,7 +4,7 @@
 
 Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses your GPU to process the video. Open the player sidebar during a game to adjust the image or check how much video is arriving from the console.
 
-[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.4/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.4.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.5/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.5.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![PSFlow overview with PS5 pairing and video settings](docs/images/overview.png)
 
@@ -17,6 +17,8 @@ Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses you
 PSFlow opens in English. Under **Settings → Language**, select **Português (Brasil)** or **Español** to switch immediately. PSFlow remembers your choice for the next launch and for local video tests. [Help translate PSFlow](https://github.com/lippdev/PSFlow/issues/19)
 
 To try the player with a file, select **Overview → Test local video** or run `psflow.exe --test-video "C:/videos/test.mp4"`. This mode keeps its own video settings and logs. [Local playback guide](docs/local-playback.md)
+
+Before connecting, choose the incoming stream resolution (720p or 1080p), video codec (H.265 or H.264), dynamic range and bitrate. HDR requires H.265. PSFlow remembers the settings for your next connection.
 
 ## Updates and feedback
 
@@ -32,7 +34,7 @@ Select **Settings → Give feedback on GitHub** to open a new issue in your brow
 | **Stream** | Shows bitrate received over the past second, the current limit, incoming and decoded frame rates, and frames lost in this session. Changing the limit applies to the next connection. |
 | **Unstable connection** | Appears over the game when the receiver detects losses or gaps. Clears after three seconds of stable reception. |
 | **F11** | Toggles borderless full screen. |
-| **F9** | Returns to the dashboard with picture-in-picture when external capture is off. Select **Expand** to return to the player. |
+| **F9** | Returns to the dashboard with picture-in-picture and pauses external capture until you expand. Select **Expand** to return to the player. |
 | **Space** | Pauses or resumes supported playback. The current frame stays visible while paused. |
 
 In the sidebar, **Tab** moves between controls and **Page Up/Down** scrolls. **Esc** closes the open menu first, then the sidebar.

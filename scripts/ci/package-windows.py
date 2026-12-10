@@ -72,16 +72,28 @@ def notices(stage, args):
 
 
 def smoke(stage, version):
+    identity = json.loads((stage / "runtime_local/config/ngx-local.json").read_text("utf-8"))
+    if not identity.get("ngxProjectId") or not identity.get("engineVersion"):
+        raise ValueError("Missing NGX engine identity")
     env = {**os.environ, "PATH": str(Path(os.environ["SystemRoot"]) / "System32")}
     actual = subprocess.check_output([stage / "psflow.exe", "--version"], cwd=stage, env=env, text=True).strip()
     if actual != f"PSFlow {version}":
         raise ValueError(f"Unexpected packaged version: {actual!r}")
     with os.add_dll_directory(str(stage)):
+        codec = ctypes.CDLL(str(next(stage.glob("avcodec-*.dll"))))
+        try:
+            codec.avcodec_find_decoder_by_name.argtypes = [ctypes.c_char_p]
+            codec.avcodec_find_decoder_by_name.restype = ctypes.c_void_p
+            for name in (b"hevc", b"h264"):
+                if not codec.avcodec_find_decoder_by_name(name):
+                    raise ValueError(f"Missing packaged video decoder: {name.decode()}")
+        finally:
+            import _ctypes
+            _ctypes.FreeLibrary(codec._handle)
         bridge = ctypes.WinDLL(str(stage / "portal_media.dll"))
-        for name in ("portal_open", "portal_tick", "portal_reception_stats_v1", "portal_quality"):
+        for name in ("portal_open", "portal_open_video", "portal_tick", "portal_reception_stats_v1", "portal_quality"):
             getattr(bridge, name)
         # Unload before TemporaryDirectory removes the staged files on Windows.
-        import _ctypes
         _ctypes.FreeLibrary(bridge._handle)
 
 
@@ -102,6 +114,9 @@ def package(args):
         stage = Path(directory)
         shutil.copy2(args.exe, stage / "psflow.exe")
         shutil.copy2(args.native / "portal_media.dll", stage)
+        config = stage / "runtime_local/config"
+        config.mkdir(parents=True)
+        shutil.copy2(ROOT / "assets/ngx-local.json", config)
         copy_media_libraries(stage, [*(p / "bin" for p in args.prefix), args.dovi / "bin"])
         shaders = args.native / "veyra/shaders"
         for shader in shaders.rglob("*.dxil"):

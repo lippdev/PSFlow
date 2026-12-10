@@ -26,7 +26,7 @@ Join-Path $qa 'test-video'
 
 Quando definida, a variável `PSFLOW_PROFILE_DIR` direciona o perfil e as preferências de Remote Play para a pasta indicada. O teste de vídeo usa a subpasta `test-video`. Sem essa variável, os caminhos históricos em `LOCALAPPDATA` continuam em uso.
 
-O modo de vídeo usa a pasta indicada para log, ajustes e perfil, sem iniciar descoberta de consoles. F9 abre PiP quando Next Boost está desligado. Você pode navegar pelo painel, cancelar ou confirmar um reset e verificar `quality.json` e `bitrate.txt` no diretório descartável. O limite de banda só vale na próxima conexão; sem um PS5, verifique o valor salvo, não o tráfego.
+O modo de vídeo usa a pasta indicada para log, ajustes e perfil, sem iniciar descoberta de consoles. F9 abre o PiP e pausa o Next Boost. Expandir retoma a captura. Você pode navegar pelo painel, cancelar ou confirmar um reset e verificar `quality.json` e `bitrate.txt` no diretório descartável. O limite de banda só vale na próxima conexão; sem um PS5, verifique o valor salvo, não o tráfego.
 
 Com a ponte atualizada, pressione **Espaço** para pausar. Confira a indicação **Pausado** e aguarde duas amostras de `session-sample` com o mesmo contador de quadros. Pressione **Espaço** novamente e confira que o contador volta a avançar no mesmo `videoHwnd`.
 
