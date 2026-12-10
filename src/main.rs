@@ -219,7 +219,6 @@ struct Portal {
     cancel_focus: FocusHandle,
     input_focus: [FocusHandle; 3],
     bitrate_focus: FocusHandle,
-    stream_focus: [FocusHandle; 3],
     search_focus: FocusHandle,
     discovery: discovery::State,
 }
@@ -673,7 +672,6 @@ impl Portal {
             cancel_focus: cx.focus_handle().tab_stop(true),
             input_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             bitrate_focus: cx.focus_handle().tab_stop(true),
-            stream_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             search_focus: cx.focus_handle().tab_stop(true),
             discovery: discovery::State::Searching,
         };
@@ -1436,7 +1434,6 @@ impl Portal {
             self.close_menu(window, true);
         } else {
             let cursor = match spec {
-                chrome::MenuSpec::Stream(control) => self.stream_video.selected(control),
                 chrome::MenuSpec::Language => i18n::selected(),
                 chrome::MenuSpec::Bitrate => BITRATES
                     .iter()
@@ -1500,7 +1497,6 @@ impl Portal {
 
     fn menu_action(&self, spec: chrome::MenuSpec, option: usize) -> Action {
         match spec {
-            chrome::MenuSpec::Stream(control) => Action::StreamVideo(control, option),
             chrome::MenuSpec::Language => Action::Language(option),
             chrome::MenuSpec::Bitrate => Action::Bitrate(BITRATES[option]),
             chrome::MenuSpec::Mode { field } => {
@@ -2393,8 +2389,8 @@ impl Render for Portal {
             Page::Session => {
                 col = col.child(
                     div()
-                        .child(self.console_card(width, split, cx))
-                        .child(self.streaming_card(compact, cx))
+                        .child(self.console_card(width, cx))
+                        .child(self.streaming_card(cx))
                         .child(self.overview_footer(cx)),
                 );
             }
@@ -2413,8 +2409,8 @@ impl Render for Portal {
                         ));
                     }
                     col = col
-                        .child(self.console_card(width, split, cx))
-                        .child(self.streaming_card(compact, cx))
+                        .child(self.console_card(width, cx))
+                        .child(self.streaming_card(cx))
                         .child(self.overview_footer(cx));
                 }
             }

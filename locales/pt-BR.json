@@ -4,6 +4,7 @@
   "decimal": ",",
   "group": ".",
   "messages": {
+    "Stream settings": "Ajustes da transmissão",
     "Stream resolution": "Resolução da transmissão",
     "Video codec": "Codec de vídeo",
     "Dynamic range": "Faixa dinâmica",

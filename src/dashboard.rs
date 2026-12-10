@@ -2616,17 +2616,10 @@ impl Portal {
             .child(label)
     }
 
-    pub(super) fn console_card(&self, width: f32, split: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn console_card(&self, width: f32, cx: &Context<Self>) -> Div {
         let paired = self.profile.is_file();
         let live = matches!(self.status, 1..=3);
         let (status, color) = self.connection_status();
-        let detail = if paired {
-            tr("Stream from your console with PSFlow’s image settings.")
-        } else {
-            tr(
-                "Pair your console on the local network to stream with neural reconstruction and frame generation.",
-            )
-        };
         let (primary, glyph, action, secondary) = if live {
             (
                 tr("Return to game"),
@@ -2680,35 +2673,48 @@ impl Portal {
                     cx,
                 ))
             });
+        let video = self.stream_video;
+        let codec = stream_video::Control::Codec;
+        let range = stream_video::Control::Range;
+        let summary = format!(
+            "{}p · {} · {} · {} Mbps",
+            video.height,
+            codec.choices()[video.selected(codec)],
+            range.choices()[video.selected(range)],
+            self.bitrate
+        );
         panel_surface()
             .flex()
-            .when(split, |d| d.items_center().justify_between())
-            .when(!split, |d| d.flex_col().items_start())
-            .gap_4()
-            .p_5()
+            .flex_col()
+            .child(
+                div().p_4().child(Self::inline_status(status, color)).child(
+                    div()
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px((width * 0.03).clamp(30., 42.)))
+                        .font_weight(FontWeight(740.))
+                        .child(TrackedText::new("PlayStation 5", -0.035)),
+                ),
+            )
+            .child(self.stream_controls(cx))
             .child(
                 div()
-                    .when(split, |d| d.flex_1())
-                    .min_w_0()
-                    .child(Self::inline_status(status, color))
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .p_4()
                     .child(
                         div()
-                            .my_2()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(px((width * 0.028).clamp(28., 38.)))
-                            .line_height(relative(1.12))
-                            .font_weight(FontWeight(740.))
-                            .child(TrackedText::new("PlayStation 5", -0.035)),
+                            .font_family(MONO_FONT)
+                            .text_size(px(12.))
+                            .text_color(rgb(SUBTLE))
+                            .child(summary),
                     )
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .line_height(px(24.))
-                            .text_color(rgb(MUTED))
-                            .child(detail),
-                    ),
+                    .child(actions),
             )
-            .child(actions)
     }
 
     pub(super) fn overview_footer(&self, cx: &Context<Self>) -> Div {
@@ -2766,7 +2772,7 @@ impl Portal {
                     cx.stop_propagation();
                 }
             }))
-            .when(!quick, |d| d.track_focus(&self.bitrate_focus))
+            .when(!quick, |d| d.w_full().track_focus(&self.bitrate_focus))
             .focus(|d| d.shadow(chrome::focus_ring()))
             .min_w(px(120.))
             .min_h(px(40.))
@@ -2786,70 +2792,96 @@ impl Portal {
         )
     }
 
-    pub(super) fn streaming_card(&self, compact: bool, cx: &Context<Self>) -> Div {
+    fn stream_controls(&self, cx: &Context<Self>) -> Div {
         use stream_video::Control;
-        let mut inline = div().flex().flex_wrap().gap_2();
-        for (i, (control, label)) in [
-            (Control::Resolution, tr("Stream resolution")),
-            (Control::Codec, tr("Video codec")),
-            (Control::Range, tr("Dynamic range")),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let options = control.choices();
-            let index = self.stream_video.selected(control);
-            let spec = chrome::MenuSpec::Stream(control);
-            let select = if control == Control::Range && self.stream_video.codec == 0 {
-                div()
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .rounded_md()
-                    .bg(rgb(BUTTON))
-                    .text_color(rgb(MUTED))
-                    .child("SDR")
-                    .into_any_element()
-            } else {
-                let trigger = Self::button_base(48_100 + i, Action::OpenMenu(spec), cx)
-                    .track_focus(&self.stream_focus[i])
-                    .focus(|d| d.shadow(chrome::focus_ring()))
-                    .min_h(px(40.))
-                    .min_w(px(114.))
-                    .justify_between()
-                    .child(options[index]);
-                self.select_menu(trigger, spec, index, options, false, cx)
-            };
-            inline = inline.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_sm()
-                    .child(label)
-                    .child(select),
-            );
-        }
-        inline = inline.child(
+        let field = |label: &'static str| {
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_sm()
-                .child(tr("Bitrate"))
-                .child(self.bitrate_control(false, cx)),
-        );
-        let controls = div().flex().flex_col().gap_2().child(inline).child(
-            div()
-                .text_xs()
-                .text_color(rgb(MUTED))
-                .child(if self.stream_video.codec == 0 {
-                    tr("HDR requires H.265.")
+                .flex_1()
+                .min_w(px(146.))
+                .text_size(px(13.))
+                .text_color(rgb(SUBTLE))
+                .child(label)
+        };
+        let group = |control: Control, label, base| {
+            let disabled = control == Control::Range && self.stream_video.codec == 0;
+            let mut segments = div()
+                .flex()
+                .w_full()
+                .p(px(3.))
+                .gap(px(2.))
+                .rounded_md()
+                .bg(rgb(BUTTON))
+                .border_1()
+                .border_color(rgb(BORDER));
+            for (option, value) in control.choices().into_iter().enumerate() {
+                let selected = self.stream_video.selected(control) == option;
+                let face = div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .h(px(32.))
+                    .rounded_md()
+                    .text_color(rgb(if selected { TEXT } else { SUBTLE }))
+                    .when(selected, |d| {
+                        d.bg(rgb(0x40384e)).border_1().border_color(rgb(0x635472))
+                    })
+                    .child(value);
+                segments = if disabled {
+                    segments.child(div().flex_1().opacity(0.55).child(face))
                 } else {
-                    tr("Resolution applies to the incoming PS5 stream.")
-                }),
-        );
+                    segments.child(
+                        Self::action_target(
+                            base + option,
+                            Action::StreamVideo(control, option),
+                            cx,
+                        )
+                        .flex_1()
+                        .rounded_md()
+                        .hover(|d| d.bg(rgb(BUTTON_HOVER)))
+                        .child(face),
+                    )
+                };
+            }
+            field(label).child(segments).when(disabled, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(ACCENT))
+                        .child(tr("HDR requires H.265.")),
+                )
+            })
+        };
+        let row = || div().flex().flex_wrap().gap_3().w_full();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .p_4()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("Stream settings")),
+            )
+            .child(
+                row()
+                    .child(group(Control::Resolution, tr("Stream resolution"), 48100))
+                    .child(group(Control::Codec, tr("Video codec"), 48102)),
+            )
+            .child(
+                row()
+                    .child(group(Control::Range, tr("Dynamic range"), 48104))
+                    .child(field(tr("Bitrate")).child(self.bitrate_control(false, cx))),
+            )
+    }
+
+    pub(super) fn streaming_card(&self, cx: &Context<Self>) -> Div {
         let controls = [
             (
                 "DLSS 5",
@@ -2866,38 +2898,36 @@ impl Portal {
         ]
         .into_iter()
         .enumerate()
-        .fold(controls, |body, (i, (label, detail, key, dest))| {
-            body.child(
-                Self::setting_row(label, detail).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            Self::quiet_button_base(43_100 + i, Action::Page(dest), cx)
-                                .p_2()
-                                .child(icon("ChevronRight.svg", MUTED)),
-                        )
-                        .child(self.master(key, cx)),
-                ),
-            )
-        });
+        .fold(
+            div().flex().flex_col(),
+            |body, (i, (label, detail, key, dest))| {
+                body.child(
+                    Self::setting_row(label, detail).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                Self::quiet_button_base(43_100 + i, Action::Page(dest), cx)
+                                    .p_2()
+                                    .child(icon("ChevronRight.svg", MUTED)),
+                            )
+                            .child(self.master(key, cx)),
+                    ),
+                )
+            },
+        );
 
         panel_surface()
-            .flex()
-            .items_start()
             .mt_3()
-            .px_4()
-            .flex_col()
-            .gap(px(if compact { 24. } else { 40. }))
-            .pt(px(if compact { 24. } else { 32. }))
-            .pb(px(if compact { 16. } else { 24. }))
-            .child(Self::flow_lead(
-                tr("Quick settings for video"),
-                tr("Choose the video settings for your next connection."),
-                None,
-            ))
-            .child(controls.min_w_0().w_full())
+            .p_4()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("Image quality")),
+            )
+            .child(controls.w_full())
     }
 
     fn discovery_list(&self, cx: &Context<Self>) -> Div {
