@@ -307,7 +307,7 @@ mod tests {
         let promoted = Version::parse("0.1.0-beta.3").unwrap();
         let releases = || {
             [
-                metadata("v0.1.0-beta.4", false, true),
+                metadata("v0.1.0-beta.5", false, true),
                 metadata("v0.1.0-beta.3", false, false),
             ]
         };
@@ -316,6 +316,14 @@ mod tests {
             promoted
         );
         assert!(newest(&promoted, releases()).is_none());
+        let hotfix = Version::parse("0.1.0-beta.4").unwrap();
+        assert_eq!(
+            newest(&promoted, [metadata("v0.1.0-beta.4", false, false)])
+                .unwrap()
+                .0,
+            hotfix
+        );
+        assert!(newest(&hotfix, releases()).is_none());
         assert_eq!(
             newest(&promoted, [metadata("v0.1.0", false, false)])
                 .unwrap()
