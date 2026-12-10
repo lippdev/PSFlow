@@ -1208,14 +1208,12 @@ impl Portal {
                     return;
                 }
                 if backend >= next_boost_fg::FIRST_EXTERNAL
-                    && next_boost_fg::runtime(backend).is_err()
                     && (f.path == "frameGenerationBackend"
                         || (f.path == "multiplier" && self.values[i] > 1.))
+                    && let Err(reason) = next_boost_fg::runtime(backend)
                 {
                     self.values = old;
-                    self.notice =
-                        tr("Install the Next Boost package for this generator to use this method.")
-                            .into();
+                    self.notice = tr(reason).into();
                     cx.notify();
                     return;
                 }

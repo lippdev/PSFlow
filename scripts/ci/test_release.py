@@ -12,9 +12,10 @@ from publish import publication_flags, publish, verify_assets, verify_installer
 
 
 class ReleaseAssets(unittest.TestCase):
-    def test_beta3_is_published_as_latest_and_other_betas_remain_prereleases(self):
+    def test_promoted_betas_are_published_as_latest(self):
         self.assertEqual(publication_flags("0.1.0-beta.3"), ["--prerelease=false", "--latest"])
-        self.assertEqual(publication_flags("0.1.0-beta.4"), ["--prerelease"])
+        self.assertEqual(publication_flags("0.1.0-beta.4"), ["--prerelease=false", "--latest"])
+        self.assertEqual(publication_flags("0.1.0-beta.5"), ["--prerelease"])
         self.assertEqual(publication_flags("0.1.0+build-12"), ["--prerelease=false"])
 
     def test_resuming_a_beta3_draft_sets_visibility_when_the_assets_are_published(self):
@@ -65,6 +66,36 @@ class ReleaseAssets(unittest.TestCase):
             data.write(b"changed after checksum")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             verify_assets(self.directory, self.version)
+
+    def test_setup_embeds_the_pinned_next_boost_tree(self):
+        setup = import_module("build-installer")
+        self.make_package(["psflow.exe", "portal_media.dll", "shaders/PresentBlit_vs.dxil", "shaders/PresentBlit_ps.dxil"])
+        runtime = self.directory / "next-boost.zip"
+        entries = {
+            name: name.encode() for name in (
+                "nvngx.dll", "nvngx_dlssg.dll", "xess/libxess_fg.dll", "ai/smhud.onnx",
+                "ai/DirectML.dll", "ai/onnxruntime.dll", "notices/LICENSE.txt",
+            )
+        }
+        with ZipFile(runtime, "w") as bundle:
+            for name, data in entries.items():
+                bundle.writestr(name, data)
+        output = self.directory / "setup"
+
+        def compile_setup(args, *, check):
+            stage = Path(next(arg for arg in args if arg.startswith("/DSourceDir=")).split("=", 1)[1])
+            for name, data in entries.items():
+                self.assertEqual((stage / "framegen/engine" / name).read_bytes(), data)
+            (output / "PSFlow-Setup.exe").write_bytes(b"fixture")
+
+        with patch.object(setup, "NEXT_BOOST_SHA256", hashlib.sha256(runtime.read_bytes()).hexdigest()):
+            with patch("subprocess.run", side_effect=compile_setup):
+                installer = setup.build(self.directory, output, self.version, "ISCC.exe", runtime)
+                self.assertTrue(installer.is_file())
+        with patch("subprocess.run") as compile_setup:
+            with self.assertRaisesRegex(ValueError, "Next Boost SHA-256"):
+                setup.build(self.directory, output, self.version, "ISCC.exe", runtime)
+            compile_setup.assert_not_called()
 
     def test_installer_must_be_a_checksummed_windows_executable(self):
         setup = self.directory / "PSFlow-Setup.exe"

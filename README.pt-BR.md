@@ -4,7 +4,7 @@
 
 Jogue o seu PlayStation 5 no PC por Remote Play. O PSFlow recebe o vídeo pela rede local e usa a GPU do Windows para processar a imagem. Durante a partida, você pode ajustar a super-resolução e acompanhar quanto vídeo está chegando do console.
 
-[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.3/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.3.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.4/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.4.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![Tela inicial do PSFlow com o vínculo do PlayStation 5 e os controles de qualidade da imagem](docs/images/visao-geral.png)
 
@@ -46,7 +46,7 @@ O pacote Windows traz o player, a ponte nativa de Remote Play, as bibliotecas de
 | Super-resolução e antisserrilhamento | Em **Filtros e Upscale** ou nos **Ajustes rápidos**. Quando a SR é preparada durante uma sessão compatível, o player continua apresentando o vídeo original. |
 | DLSS NR | Na aba **DLSS 5**. O pacote local permite escolher a variante otimizada para RTX 20/30/40 ou a original indicada para RTX 50. |
 | NVIDIA VFG interno | Em **Frame Generation → Interno**. A proteção opcional do HUD trata elementos detectados nos quadros gerados. [Motor, runtimes e verificação de VFG](docs/frame-gen-vfg.pt-BR.md) |
-| Captura Next Boost | Em **Frame Generation → Externo · Next Boost**, com o motor externo instalado. O painel oferece multiplicadores de 2× a 6×, proteção do HUD, fila de menor atraso e FPS final. Fixar a lateral conserva as dimensões da captura. [Configuração e medição do Next Boost](docs/frame-gen-next-boost.pt-BR.md) |
+| Captura Next Boost | O instalador para Windows inclui o motor. Em **Frame Generation → Externo · Next Boost**, escolha multiplicadores de 2× a 6×, proteção do HUD, fila de menor atraso ou FPS final. Fixar a lateral conserva as dimensões da captura. [Configuração e medição do Next Boost](docs/frame-gen-next-boost.pt-BR.md) |
 
 <details>
 <summary>Medir a cadência de uma partida</summary>
