@@ -388,9 +388,7 @@ impl Portal {
                                     || (p.presentation == Presentation::Pip
                                         && p.pip_rect.is_some()))
                                 && !p.modal_open();
-                            let feedback = playing
-                                && (!p.feedback_text.is_empty()
-                                    || p.next_boost_fg.final_fps.is_some());
+                            let feedback = playing && !p.feedback_text.is_empty();
                             let panel = (
                                 Rc::clone(&p.media),
                                 (playing && drawer_visible) || warning || feedback,
@@ -2216,28 +2214,19 @@ impl Render for Portal {
                 .when(!drawer_visible && self.connection_unstable, |d| {
                     d.child(Self::connection_warning())
                 })
-                .when(
-                    !drawer_visible
-                        && (!self.feedback_text.is_empty()
-                            || self.next_boost_fg.final_fps.is_some()),
-                    |d| {
-                        d.child(
-                            div()
-                                .w_full()
-                                .h(px(48.))
-                                .flex()
-                                .items_center()
-                                .px_4()
-                                .bg(rgb(PANEL))
-                                .text_sm()
-                                .child(if self.feedback_text.is_empty() {
-                                    format!("{} FPS", self.next_boost_fg.final_fps.unwrap_or(0))
-                                } else {
-                                    self.feedback_text.clone()
-                                }),
-                        )
-                    },
-                )
+                .when(!drawer_visible && !self.feedback_text.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .w_full()
+                            .h(px(48.))
+                            .flex()
+                            .items_center()
+                            .px_4()
+                            .bg(rgb(PANEL))
+                            .text_sm()
+                            .child(self.feedback_text.clone()),
+                    )
+                })
                 .into_any_element();
         }
         self.fullscreen = window.is_fullscreen();
