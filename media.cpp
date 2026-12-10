@@ -19,6 +19,8 @@ struct Player {
     uint64_t loginPinRequest=0;
     bool panelWanted=false, panelToast=false, panelWarning=false;
     int panelTop=0, panelBottom=0;
+    bool stretch=false;
+    uint64_t viewSession=0;
     engine::EngineController engine;
     engine::EnhancementSettings quality;
     psflow::RemoteConnection connection;
@@ -28,6 +30,12 @@ struct Player {
         WS_CHILD|WS_CLIPSIBLINGS,0,0,1,1,window,nullptr,GetModuleHandleW(nullptr),nullptr)) {}
     ~Player(){portal_cancel_measure();engine.stop();pad.stop();if(video)DestroyWindow(video);}
 };
+API void portal_stretch(Player* p,bool enabled){
+    p->stretch=enabled;
+    auto view=p->engine.previewView();
+    view.mode=enabled?3:0;
+    p->engine.previewView(view);
+}
 API Player* portal_new(HWND window,const wchar_t* logPath) noexcept {
     auto& logger=Logger::instance();
     logger.setConsoleEnabled(false);
@@ -104,7 +112,8 @@ static int openSession(Player* p,const wchar_t* profile,bool wake,uint32_t bitra
         source::RemotePlayConnectDesc desc;desc.request=std::move(*saved);
         p->loginPinRequest=0;
         if(!p->padStarted)p->padStarted=p->pad.start();
-        p->engine.openRemotePlay(p->video,std::move(desc),engine::PlayerOptions::from(p->quality));return 0;
+        p->engine.openRemotePlay(p->video,std::move(desc),engine::PlayerOptions::from(p->quality));
+        return 0;
     }catch(...){return -3;}
 }
 API void portal_event(const char* event){if(event)log::info("session-ui",event);}
@@ -129,12 +138,12 @@ API void portal_attach_panel(Player* p,HWND panel){
     SetWindowLongPtrW(panel,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(p->parent));
     SetWindowPos(panel,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_HIDEWINDOW);
 }
-API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,int bottom){
+static void placePanel(Player* p,bool wanted,int width,int height,int top,int bottom,int edge){
     p->panelTop=top;
     p->panelBottom=bottom;
     if(!p->panel)return;
     // Zero is the interactive drawer. The feedback row is 48 DIPs and the network row is 38.
-    const bool toast=height>0;
+    const bool toast=height>0&&!edge;
     const bool warning=toast&&height!=48;
     if(toast!=p->panelToast){
         auto style=GetWindowLongPtrW(p->panel,GWL_EXSTYLE);
@@ -157,8 +166,13 @@ API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,i
     int w=std::clamp<int>(scale(width),1,std::max<LONG>(1,client.right));
     const int stageTop=scale(top);
     const int stageHeight=client.bottom-stageTop-scale(bottom);
-    const int h=std::max(1,toast?std::min(scale(height),stageHeight):stageHeight);
+    const int h=std::max(1,height>0?std::min(scale(height),stageHeight):stageHeight);
     int x=origin.x, y=origin.y+stageTop;
+    if(edge){
+        const int inset=scale(8);
+        x+=std::max<int>(0,client.right-w-inset);
+        y+=edge==1?inset:std::max<int>(0,stageHeight-h-inset);
+    }
     if(warning){
         RECT video{};
         if(GetWindowRect(p->video,&video)){
@@ -182,15 +196,23 @@ API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,i
                GetWindowRect(above,&bounds)&&EqualRect(&video,&bounds)){raise=true;break;}
         }
     }
-    if(resized||warning!=p->panelWarning){
-        HRGN region=warning?CreateRoundRectRgn(0,0,w+1,h+1,scale(12),scale(12)):nullptr;
+    const bool rounded=warning||edge;
+    if(resized||rounded!=p->panelWarning){
+        HRGN region=rounded?CreateRoundRectRgn(0,0,w+1,h+1,scale(12),scale(12)):nullptr;
         if(!SetWindowRgn(p->panel,region,FALSE)&&region)DeleteObject(region);
-        p->panelWarning=warning;
+        p->panelWarning=rounded;
     }
     if((raise||resized||old.left!=x||old.top!=y) &&
        !SetWindowPos(p->panel,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|(raise?0:SWP_NOZORDER)))return;
     if(!visible)ShowWindow(p->panel,SW_SHOWNA);
 }
+API void portal_panel_stage(Player* p,bool wanted,int width,int height,int top,int bottom){
+    placePanel(p,wanted,width,height,top,bottom,0);
+}
+API void portal_floating_panel(Player* p,int edge,int width,int height){
+    placePanel(p,true,width,height,0,0,edge);
+}
+
 API void portal_panel(Player* p,bool wanted,int width,int height){
     portal_panel_stage(p,wanted,width,height,0,0);
 }
@@ -220,6 +242,15 @@ API int portal_pointer_x(Player* p){
     const int dpi=GetDpiForWindow(p->parent);
     if(pt.y<MulDiv(p->panelTop,dpi,96)||pt.y>=r.bottom-MulDiv(p->panelBottom,dpi,96))return -1;
     return MulDiv(pt.x,96,dpi);
+}
+API int portal_player_edge(Player* p,int previous){
+    POINT pt{};RECT r{};
+    if(portal_pointer_x(p)<0 || !GetCursorPos(&pt) || !ScreenToClient(p->parent,&pt) ||
+       !GetClientRect(p->parent,&r))return 0;
+    const int dpi=GetDpiForWindow(p->parent);
+    if(pt.y<MulDiv(previous==1?60:16,dpi,96))return 1;
+    if(r.bottom-pt.y<=MulDiv(previous==2?60:16,dpi,96))return 2;
+    return 0;
 }
 struct VideoViewport {int x,y,width,height;};
 static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport* viewport){
@@ -264,6 +295,10 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
     if(bool(IsWindowVisible(p->video))!=show)ShowWindow(p->video,show?SW_SHOWNA:SW_HIDE);
     if(p->padStarted){auto front=GetForegroundWindow();bool focused=front==p->parent||front==p->video||front==p->panel;p->engine.remotePlayController(p->pad.poll(focused));p->pad.feedback(p->engine.remotePlayFeedback(),focused);}
     auto state=p->engine.snapshot();
+    if(p->viewSession!=state.sessionId){
+        p->viewSession=state.sessionId;
+        if(p->stretch)portal_stretch(p,true);
+    }
     const bool wasUnstable=p->connection.unstable;
     const bool receptionUpdated=p->connection.observe(state.remotePlay && state.transport==engine::TransportState::Playing,
         state.remoteStream,remoteplay::monotonic100ns());

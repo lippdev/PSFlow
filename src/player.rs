@@ -221,14 +221,6 @@ pub(super) fn pip_tick() -> Option<PipTick> {
     })
 }
 
-pub(super) type PanelStage = unsafe extern "C" fn(*mut c_void, bool, i32, i32, i32, i32);
-
-pub(super) fn panel_stage() -> Option<PanelStage> {
-    media_symbol(c"portal_panel_stage").map(|symbol| unsafe {
-        std::mem::transmute::<unsafe extern "system" fn(), PanelStage>(symbol)
-    })
-}
-
 pub(super) fn playback_pause() -> Option<PlaybackPause> {
     media_symbol(c"portal_pause").map(|symbol| unsafe {
         std::mem::transmute::<unsafe extern "system" fn(), PlaybackPause>(symbol)
@@ -275,18 +267,6 @@ pub(super) struct PipRect {
 }
 
 impl PipRect {
-    pub(super) const PLAYER_HEADER: i32 = 67;
-    pub(super) const PLAYER_FOOTER: i32 = 65;
-
-    pub(super) fn for_player(width: i32, height: i32) -> Option<Self> {
-        (width > 0 && height > Self::PLAYER_HEADER + Self::PLAYER_FOOTER).then_some(Self {
-            x: 0,
-            y: Self::PLAYER_HEADER,
-            width,
-            height: height - Self::PLAYER_HEADER - Self::PLAYER_FOOTER,
-        })
-    }
-
     pub(super) const MARGIN: i32 = 24;
     pub(super) const FOOTER: i32 = 44;
     pub(super) const BORDER: i32 = 1;

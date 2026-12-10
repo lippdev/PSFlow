@@ -4,6 +4,8 @@
   "decimal": ",",
   "group": ".",
   "messages": {
+    "Keep aspect ratio": "Mantener proporción",
+    "Stretch to fit": "Estirar para llenar",
     "Stream settings": "Ajustes de transmisión",
     "Stream resolution": "Resolución de la transmisión",
     "Video codec": "Códec de vídeo",

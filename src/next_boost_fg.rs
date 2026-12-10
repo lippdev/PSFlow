@@ -61,7 +61,6 @@ fn write_capture_config(
     hwnd: isize,
     multiplier: u32,
     generator: u32,
-    counter: bool,
     capture: &str,
 ) -> std::io::Result<()> {
     let common = concat!(
@@ -71,11 +70,10 @@ fn write_capture_config(
     );
     let owner = std::process::id();
     let triangles = u32::from(generator == 2);
-    let counter = u32::from(counter);
     fs::write(
         path,
         format!(
-            "counter={counter}\nhwnd={hwnd}\nowner={owner}\nmultiplier={multiplier}\ngenerator={generator}\nmsm_tri={triangles}\n{common}{capture}"
+            "counter=0\nhwnd={hwnd}\nowner={owner}\nmultiplier={multiplier}\ngenerator={generator}\nmsm_tri={triangles}\n{common}{capture}"
         ),
     )
 }
@@ -338,15 +336,8 @@ impl NextBoostFg {
         let verbose = hud_enabled || low_delay == Applied::Waiting;
         let capture = capture_options(reviewed, hud_installed, self.options);
         let cfg = root.join(format!("next-boost-fg-{}.cfg", std::process::id()));
-        write_capture_config(
-            &cfg,
-            hwnd,
-            multiplier,
-            code,
-            !self.options.final_only,
-            &capture,
-        )
-        .map_err(|e| Status::StartError(e.to_string()))?;
+        write_capture_config(&cfg, hwnd, multiplier, code, &capture)
+            .map_err(|e| Status::StartError(e.to_string()))?;
         self.config_file = Some(cfg.clone());
         let mut command = Command::new(&exe);
         if verbose {
@@ -743,14 +734,14 @@ mod tests {
                     u8::from(options.hud)
                 )
             );
-            write_capture_config(&file, 0x1234, 2, generator(9).unwrap().0, true, &capture)
-                .unwrap();
+            write_capture_config(&file, 0x1234, 2, generator(9).unwrap().0, &capture).unwrap();
             let actual = fs::read_to_string(&file).unwrap();
             let lines: Vec<_> = actual.lines().collect();
             for required in [
                 "hwnd=4660",
                 "multiplier=2",
                 "generator=2",
+                "counter=0",
                 "msm_tri=1",
                 "mfg=1",
                 "capture_api=1",
@@ -854,13 +845,13 @@ mod tests {
                 0x1234,
                 2,
                 generator(10).unwrap().0,
-                true,
                 &capture_options(true, true, options),
             )
             .unwrap();
             let contents = fs::read_to_string(&file).unwrap();
             for line in [
                 "generator=0",
+                "counter=0",
                 "capture_api=1",
                 "sync=2",
                 "hwnd=4660",
