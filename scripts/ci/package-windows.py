@@ -80,11 +80,20 @@ def smoke(stage, version):
     if actual != f"PSFlow {version}":
         raise ValueError(f"Unexpected packaged version: {actual!r}")
     with os.add_dll_directory(str(stage)):
+        codec = ctypes.CDLL(str(next(stage.glob("avcodec-*.dll"))))
+        try:
+            codec.avcodec_find_decoder_by_name.argtypes = [ctypes.c_char_p]
+            codec.avcodec_find_decoder_by_name.restype = ctypes.c_void_p
+            for name in (b"hevc", b"h264"):
+                if not codec.avcodec_find_decoder_by_name(name):
+                    raise ValueError(f"Missing packaged video decoder: {name.decode()}")
+        finally:
+            import _ctypes
+            _ctypes.FreeLibrary(codec._handle)
         bridge = ctypes.WinDLL(str(stage / "portal_media.dll"))
         for name in ("portal_open", "portal_tick", "portal_reception_stats_v1", "portal_quality"):
             getattr(bridge, name)
         # Unload before TemporaryDirectory removes the staged files on Windows.
-        import _ctypes
         _ctypes.FreeLibrary(bridge._handle)
 
 

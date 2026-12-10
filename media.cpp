@@ -86,6 +86,10 @@ API bool portal_pair_finish(Registration* r,const wchar_t* profile) noexcept {
 API int portal_open(Player* p,const wchar_t* profile,bool wake,uint32_t bitrateKbps) noexcept {
     try {auto saved=remoteplay::loadProfile(profile);if(!saved)return -1;
         if(wake)return remoteplay::wakeLocalPs5(*saved).ok?0:-2;
+        wchar_t codec[5]{};
+        const bool useAvc=GetEnvironmentVariableW(L"PSFLOW_VIDEO_CODEC",codec,5)==4 &&
+                          _wcsicmp(codec,L"h264")==0;
+        saved->video.codec=psflow::sessionCodec(saved->video.codec,useAvc);
         saved->video.bitrateKbps=bitrateKbps;
         if(saved->video.validate())return -4;
         source::RemotePlayConnectDesc desc;desc.request=std::move(*saved);
