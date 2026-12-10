@@ -1013,7 +1013,6 @@ impl Portal {
     }
 
     pub(super) fn quick_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let pip_blocked = self.next_boost_blocks_pip();
         let measured_fps =
             player::motion_metric(self.next_boost_fg.final_fps, &self.next_boost_fg.status);
         let stats = div()
@@ -1167,39 +1166,35 @@ impl Portal {
                     .when(measured_fps.is_none(), |d| {
                         d.child(self.effect_health(true))
                     })
-                    .when(pip_blocked || self.pip_tick.is_none(), |d| {
-                        d.child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
-                            if pip_blocked {
-                                tr("Picture-in-picture is unavailable with Next Boost active.")
-                            } else {
-                                tr("Picture-in-picture requires a compatible video bridge.")
-                            },
-                        ))
-                    })
-                    .when(!pip_blocked, |d| {
+                    .when(self.pip_tick.is_none(), |d| {
                         d.child(
-                            Self::button_base(
-                                9103,
-                                if self.pip_tick.is_some() {
-                                    Action::TogglePip
-                                } else {
-                                    Action::Page(Page::Session)
-                                },
-                                cx,
-                            )
-                            .gap_2()
-                            .child(icon("PictureInPicture2.svg", TEXT))
-                            .child(if self.pip_tick.is_some() {
-                                tr("Back with PiP · F9")
-                            } else {
-                                tr("Back to overview")
-                            })
-                            .min_w_0()
-                            .min_h(px(30.))
-                            .justify_start()
-                            .px_2(),
+                            div().text_size(px(12.)).text_color(rgb(MUTED)).child(tr(
+                                "Picture-in-picture requires a compatible video bridge.",
+                            )),
                         )
                     })
+                    .child(
+                        Self::button_base(
+                            9103,
+                            if self.pip_tick.is_some() {
+                                Action::TogglePip
+                            } else {
+                                Action::Page(Page::Session)
+                            },
+                            cx,
+                        )
+                        .gap_2()
+                        .child(icon("PictureInPicture2.svg", TEXT))
+                        .child(if self.pip_tick.is_some() {
+                            tr("Back with PiP · F9")
+                        } else {
+                            tr("Back to overview")
+                        })
+                        .min_w_0()
+                        .min_h(px(30.))
+                        .justify_start()
+                        .px_2(),
+                    )
                     .when(!self.feedback_text.is_empty(), |d| {
                         d.child(div().text_sm().child(self.feedback_text.clone()))
                     })

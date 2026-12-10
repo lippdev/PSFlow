@@ -2,7 +2,7 @@
 
 **English** · [Português (Brasil)](frame-gen-next-boost.pt-BR.md)
 
-Under **Frame Generation → External · Next Boost**, you can enable **HUD protection** or the **Low-latency queue**. Both controls also appear in the player’s quick settings. Changing either restarts capture. Selecting an internal generator stops external capture before applying the new mode. Picture-in-picture requires external capture to be stopped.
+Under **Frame Generation → External · Next Boost**, you can enable **HUD protection** or the **Low-latency queue**. Both controls also appear in the player’s quick settings. Changing either restarts capture. Selecting an internal generator stops external capture before applying the new mode. Entering picture-in-picture pauses Next Boost. Expanding the playing video resumes capture with the selected generator and multiplier.
 
 PSFlow requests VSync on every monitor refresh (`sync=2`). Engine 1.1.1 handles queue depth independently. In a 240 Hz monitor test with 3× WGC capture, Next Boost FG and NVIDIA DLSS MFG confirmed VSync, a cap of 232 presentations/s and at most one queued frame with the low-latency option enabled.
 

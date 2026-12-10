@@ -41,10 +41,7 @@ const ACCENT_INK: u32 = 0x0b0c0e;
 const BITRATES: [u32; 9] = [1, 5, 10, 15, 20, 30, 50, 80, 100];
 const DEFAULT_BITRATE: u32 = 15;
 const DEFAULT_FG_TOGGLE_MULTIPLIER: f32 = 2.;
-const PIP_NEXT_BOOST: &str =
-    "Picture-in-picture is unavailable while Next Boost is starting or running.";
 const PIP_OLD_BRIDGE: &str = "This video engine does not support picture-in-picture.";
-const NEXT_BOOST_IN_PIP: &str = "Expand the video to enable Next Boost.";
 use gpui::{prelude::*, *};
 use player::{PipRect, PipTick, PlaybackPause, Presentation};
 use quality::ResetScope;
@@ -421,7 +418,10 @@ impl Portal {
                                 if let (Presentation::Pip, Some(tick)) =
                                     (p.presentation, p.pip_tick)
                                 {
-                                    if let Some(rect) = p.pip_rect {
+                                    if p.next_boost_fg.pid().is_some() {
+                                        // Keep the capture HWND top-level until its owner exits.
+                                        portal_tick(p.media.0, 0, false)
+                                    } else if let Some(rect) = p.pip_rect {
                                         tick(
                                             p.media.0,
                                             rect.x,
@@ -917,12 +917,6 @@ impl Portal {
                     self.notice = tr(PIP_OLD_BRIDGE).into();
                     self.leave_at = None;
                     self.set_quick_open(true, false);
-                } else if self.next_boost_blocks_pip() {
-                    session_event("presentation=pip-unavailable reason=next-boost");
-                    self.pip_notice = true;
-                    self.notice = tr(PIP_NEXT_BOOST).into();
-                    self.leave_at = None;
-                    self.set_quick_open(true, false);
                 } else {
                     let size = w.viewport_size();
                     let rect = PipRect::for_client(
@@ -1263,19 +1257,6 @@ impl Portal {
             cx.notify();
             return;
         }
-        if self.presentation == Presentation::Pip
-            && matches!(
-                f.path,
-                "frameGenerationBackend" | "multiplier" | "finalFpsOnly"
-            )
-            && next_boost_fg::requested_multiplier(backend, self.setting_value("multiplier")) > 0
-        {
-            session_event("next-boost request-rejected reason=pip");
-            self.values = old;
-            self.notice = tr(NEXT_BOOST_IN_PIP).into();
-            cx.notify();
-            return;
-        }
         let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
         if !capture_option && !submit_quality(self.media.0, &self.values) {
             session_event(&format!(
@@ -1403,10 +1384,10 @@ impl Portal {
         !self.media.0.is_null()
             && matches!(self.status, 2 | 3)
             && self.playback_pause.is_some()
-            && !self.next_boost_blocks_pip()
+            && !self.next_boost_blocks_pause()
     }
 
-    fn next_boost_blocks_pip(&self) -> bool {
+    fn next_boost_blocks_pause(&self) -> bool {
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let wanted = if self.presentation.opens_capture(self.status) {
             next_boost_fg::requested_multiplier(backend, self.setting_value("multiplier"))
@@ -1414,7 +1395,7 @@ impl Portal {
             0
         };
         self.next_boost_fg
-            .blocks_pip(wanted, backend, self.next_boost_options(backend), || {
+            .blocks_pause(wanted, backend, self.next_boost_options(backend), || {
                 next_boost_fg::runtime(backend).is_ok()
             })
     }

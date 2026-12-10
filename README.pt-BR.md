@@ -34,7 +34,7 @@ Em **Configurações → Enviar feedback no GitHub**, o navegador abre uma nova 
 | **Transmissão** | Mostra bitrate recebido no último segundo, limite da conexão, FPS recebidos e decodificados e quadros perdidos desde o início da sessão. Alterar o seletor salva o limite para a próxima conexão. |
 | **Conexão instável** | Aparece sobre o vídeo quando há perdas ou interrupções na chegada dos quadros. Desaparece após três segundos de recepção estável. |
 | **F11** | Alterna a tela cheia sem bordas. |
-| **F9** | Volta ao painel com o vídeo em PiP quando a captura externa está desativada. Use **Expandir** para voltar ao player. |
+| **F9** | Volta ao painel com o vídeo em PiP e pausa a captura externa até você expandir o vídeo. Use **Expandir** para voltar ao player. |
 | **Espaço** | Pausa ou retoma o vídeo quando o motor permite. O quadro atual continua visível durante a pausa. |
 
 Na lateral, **Tab** percorre os controles, **Page Up/Down** rola o painel e **Esc** fecha primeiro o seletor e depois o painel.

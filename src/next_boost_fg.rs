@@ -215,7 +215,7 @@ impl NextBoostFg {
         self.requested != wanted
             || (wanted > 0 && (backend != self.backend || options != self.options))
     }
-    pub fn blocks_pip(
+    pub fn blocks_pause(
         &self,
         wanted: u32,
         backend: u32,
@@ -635,17 +635,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_pending_request_with_a_runtime_blocks_pip_before_spawn() {
+    fn only_a_pending_request_with_a_runtime_blocks_pause_before_spawn() {
         let mut motion = NextBoostFg::default();
         let options = Options::default();
-        assert!(motion.blocks_pip(2, 9, options, || true));
-        assert!(!motion.blocks_pip(2, 9, options, || false));
-        assert!(!motion.blocks_pip(0, 9, options, || panic!("capture is off")));
+        assert!(motion.blocks_pause(2, 9, options, || true));
+        assert!(!motion.blocks_pause(2, 9, options, || false));
+        assert!(!motion.blocks_pause(0, 9, options, || panic!("capture is off")));
         motion.requested = 2;
         motion.backend = 9;
-        assert!(!motion.blocks_pip(2, 9, options, || panic!("unchanged request")));
-        assert!(motion.blocks_pip(3, 9, options, || true));
-        assert!(motion.blocks_pip(
+        assert!(!motion.blocks_pause(2, 9, options, || panic!("unchanged request")));
+        assert!(motion.blocks_pause(3, 9, options, || true));
+        assert!(motion.blocks_pause(
             2,
             9,
             Options {

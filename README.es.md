@@ -31,7 +31,7 @@ En **Ajustes → Enviar comentarios en GitHub**, el navegador abre un informe co
 | **Transmisión** | Muestra la tasa de bits recibida durante el último segundo, el límite actual, los fotogramas por segundo recibidos y decodificados y los fotogramas perdidos desde el inicio de la sesión. El nuevo límite se aplica en la próxima conexión. |
 | **Conexión inestable** | Aparece sobre el juego cuando se detectan pérdidas o interrupciones. Desaparece tras tres segundos de recepción estable. |
 | **F11** | Alterna la pantalla completa sin bordes. |
-| **F9** | Vuelve al panel con imagen en imagen cuando la captura externa está desactivada. Selecciona **Ampliar** para volver al reproductor. |
+| **F9** | Vuelve al panel con imagen en imagen y pausa la captura externa hasta que amplíes el vídeo. Selecciona **Ampliar** para volver al reproductor. |
 | **Espacio** | Pausa o reanuda la reproducción cuando el motor lo permite. El fotograma actual sigue visible. |
 
 **Tab** recorre los controles del panel lateral. **Re Pág/Av Pág** desplaza el contenido y **Esc** cierra primero el selector y después el panel.

@@ -225,9 +225,10 @@ struct VideoViewport {int x,y,width,height;};
 static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport* viewport){
     // Windows Graphics Capture requires a top-level HWND. Keep the DXGI surface and its
     // owner, but present the video as a borderless owned window while external capture is active.
-    if(p->externalFg != p->detached){
+    const bool detach=p->externalFg && viewport==nullptr;
+    if(detach != p->detached){
         ShowWindow(p->video,SW_HIDE);
-        if(p->externalFg){
+        if(detach){
             SetParent(p->video,nullptr);
             SetWindowLongPtrW(p->video,GWL_STYLE,WS_POPUP|WS_CLIPSIBLINGS);
             SetWindowLongPtrW(p->video,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(p->parent));
@@ -239,11 +240,11 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
             SetParent(p->video,p->parent);
         }
         SetWindowPos(p->video,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER);
-        p->detached=p->externalFg;
+        p->detached=detach;
     }
     RECT r{};GetClientRect(p->parent,&r);RECT rect{};GetWindowRect(p->video,&rect);
     POINT origin{rect.left,rect.top};ScreenToClient(p->parent,&origin);
-    auto x=MulDiv(p->externalFg?0:sidebar,GetDpiForWindow(p->parent),96);
+    auto x=MulDiv(p->detached?0:sidebar,GetDpiForWindow(p->parent),96);
     int y=0;
     auto w=std::max<LONG>(1,r.right-x),h=std::max<LONG>(1,r.bottom);
     if(viewport){

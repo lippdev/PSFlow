@@ -34,7 +34,7 @@ Select **Settings → Give feedback on GitHub** to open a new issue in your brow
 | **Stream** | Shows bitrate received over the past second, the current limit, incoming and decoded frame rates, and frames lost in this session. Changing the limit applies to the next connection. |
 | **Unstable connection** | Appears over the game when the receiver detects losses or gaps. Clears after three seconds of stable reception. |
 | **F11** | Toggles borderless full screen. |
-| **F9** | Returns to the dashboard with picture-in-picture when external capture is off. Select **Expand** to return to the player. |
+| **F9** | Returns to the dashboard with picture-in-picture and pauses external capture until you expand. Select **Expand** to return to the player. |
 | **Space** | Pauses or resumes supported playback. The current frame stays visible while paused. |
 
 In the sidebar, **Tab** moves between controls and **Page Up/Down** scrolls. **Esc** closes the open menu first, then the sidebar.
