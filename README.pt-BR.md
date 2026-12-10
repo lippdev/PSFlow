@@ -4,7 +4,7 @@
 
 Jogue o seu PlayStation 5 no PC por Remote Play. O PSFlow recebe o vídeo pela rede local e usa a GPU do Windows para processar a imagem. Durante a partida, você pode ajustar a super-resolução e acompanhar quanto vídeo está chegando do console.
 
-[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.4/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.4.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Baixar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.5/PSFlow-Setup.exe) · [Notas da versão](docs/releases/0.1.0-beta.5.md) · [![Testes na main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![Tela inicial do PSFlow com o vínculo do PlayStation 5 e os controles de qualidade da imagem](docs/images/visao-geral.png)
 

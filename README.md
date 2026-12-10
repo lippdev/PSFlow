@@ -4,7 +4,7 @@
 
 Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses your GPU to process the video. Open the player sidebar during a game to adjust the image or check how much video is arriving from the console.
 
-[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.4/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.4.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.5/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.5.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![PSFlow overview with PS5 pairing and video settings](docs/images/overview.png)
 
