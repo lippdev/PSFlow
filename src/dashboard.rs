@@ -2800,7 +2800,7 @@ impl Portal {
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(6.))
                 .flex_1()
                 .min_w(px(146.))
                 .child(
@@ -2866,11 +2866,11 @@ impl Portal {
                 )
             })
         };
-        let row = || div().flex().flex_wrap().gap_3().w_full();
+        let row = || div().flex().flex_wrap().gap_4().w_full();
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .border_t_1()
             .border_color(rgb(BORDER))
             .p_4()
@@ -2928,7 +2928,7 @@ impl Portal {
             .mt_3()
             .p_4()
             .child(Self::section_heading(tr("Image quality")))
-            .child(controls.w_full())
+            .child(controls.w_full().mt_1())
     }
 
     fn discovery_list(&self, cx: &Context<Self>) -> Div {
