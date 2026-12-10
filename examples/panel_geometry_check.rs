@@ -34,6 +34,8 @@ unsafe extern "system" {
 unsafe extern "C" {
     fn portal_attach_panel(media: *mut c_void, panel: isize);
     fn portal_panel(media: *mut c_void, show: bool, width: i32, height: i32);
+    fn portal_floating_panel(media: *mut c_void, edge: i32, width: i32, height: i32);
+    fn portal_stretch(media: *mut c_void, enabled: bool);
     fn portal_new(parent: isize, log: *const u16) -> *mut c_void;
     fn portal_free(media: *mut c_void);
     fn portal_tick(media: *mut c_void, sidebar: i32, show: bool) -> i32;
@@ -143,6 +145,17 @@ fn main() {
         assert_eq!(owned_video(parent, popup), video);
         assert_ne!(unsafe { GetWindowRect(video, &mut after) }, 0);
         assert_eq!(before, after);
+        for edge in [1, 2] {
+            unsafe {
+                portal_stretch(media, edge == 1);
+                portal_floating_panel(media, edge, 440, 48);
+                portal_tick(media, 0, false);
+            }
+            assert_eq!(owned_video(parent, popup), video);
+            assert_ne!(unsafe { GetWindowRect(video, &mut after) }, 0);
+            assert_eq!(before, after, "Floating controls must not resize the capture target");
+            assert_ne!(unsafe { SendMessageW(popup, 0x0084, 0, 0) }, -1);
+        }
         unsafe {
             portal_panel(media, false, 100, 48);
             assert_eq!(SendMessageW(popup, 0x0084, 0, 0), -1);

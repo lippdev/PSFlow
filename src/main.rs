@@ -68,6 +68,9 @@ unsafe extern "C" {
     fn portal_attach_panel(media: *mut c_void, panel: isize);
     fn portal_panel(media: *mut c_void, open: bool, width: i32, height: i32);
     fn portal_event(event: *const std::ffi::c_char);
+    fn portal_stretch(media: *mut c_void, enabled: bool);
+    fn portal_player_edge(media: *mut c_void, previous: i32) -> i32;
+    fn portal_floating_panel(media: *mut c_void, edge: i32, width: i32, height: i32);
     fn portal_pointer_x(media: *mut c_void) -> i32;
     fn portal_tick(media: *mut c_void, width: i32, show: bool) -> i32;
     fn portal_quality(media: *mut c_void, values: *const f32, count: usize) -> bool;
@@ -111,6 +114,7 @@ enum Action {
     OpenQuick,
     PinQuick,
     TogglePip,
+    ToggleStretch,
     TogglePause,
     Fullscreen,
     Login,
@@ -161,7 +165,8 @@ struct Portal {
     pip_tick: Option<PipTick>,
     playback_pause: Option<PlaybackPause>,
     pip_rect: Option<PipRect>,
-    player_rect: Option<PipRect>,
+    player_edge: i32,
+    stretch: bool,
     profile: PathBuf,
     quality_file: PathBuf,
     bitrate_file: PathBuf,
@@ -182,7 +187,6 @@ struct Portal {
     quick_motion: chrome::ReversibleMotion,
     quick_hwnd: isize,
     quick_focus: FocusHandle,
-    quick_trigger_focus: FocusHandle,
     quick_close_focus: FocusHandle,
     quick_focus_pending: bool,
     quick_scroll: ScrollHandle,
@@ -267,6 +271,7 @@ impl Portal {
             .filter(|value| BITRATES.contains(value))
             .unwrap_or(DEFAULT_BITRATE);
         let mut stream_video = stream_video::StreamVideo::defaults();
+        let mut stretch = false;
         let fields = quality::schema();
         let mut values: Vec<_> = fields.iter().map(|f| f.initial).collect();
         let media = Media(unsafe {
@@ -285,6 +290,8 @@ impl Portal {
         } else {
             if let Ok(saved) = preferences::read_quality(&quality_file) {
                 stream_video.load(&saved);
+                stretch = saved.get("player.stretch").and_then(|v| v.as_f64()) == Some(1.);
+                unsafe { portal_stretch(media.0, stretch) };
                 for (value, field) in values.iter_mut().zip(&fields) {
                     if let Some(v) = saved.get(field.path).and_then(|entry| entry.as_f64()) {
                         *value = v as f32;
@@ -323,7 +330,6 @@ impl Portal {
             "srMotion",
         ]
         .map(|path| fields.iter().position(|f| f.path == path).unwrap());
-        let panel_stage = player::panel_stage();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -343,7 +349,7 @@ impl Portal {
                                         .as_ref()
                                         .is_some_and(|menu| menu.window != p.main_window.into())
                                     || p.quick_focus_pending
-                                    || player::panel_is_active(p.quick_hwnd)
+                                    || (p.quick_open && player::panel_is_active(p.quick_hwnd))
                                 {
                                     p.leave_at = None;
                                     true
@@ -389,6 +395,15 @@ impl Portal {
                                         && p.pip_rect.is_some()))
                                 && !p.modal_open();
                             let feedback = playing && !p.feedback_text.is_empty();
+                            let edge = if playing && !drawer_visible && !p.modal_open() {
+                                unsafe { portal_player_edge(p.media.0, p.player_edge) }
+                            } else {
+                                0
+                            };
+                            if edge != p.player_edge {
+                                p.player_edge = edge;
+                                cx.notify();
+                            }
                             let panel = (
                                 Rc::clone(&p.media),
                                 (playing && drawer_visible) || warning || feedback,
@@ -407,7 +422,7 @@ impl Portal {
                                     i32::from(warning) * 38 + i32::from(feedback) * 48
                                 },
                                 p.quick_focus_pending.then_some(p.quick_hwnd),
-                                p.player_rect.is_some(),
+                                edge,
                             );
                             let sidebar = if playing && p.pinned { QUICK_WIDTH } else { 0 };
                             let show = p.presentation.shows_video(p.status);
@@ -430,20 +445,8 @@ impl Portal {
                                     } else {
                                         tick(p.media.0, 0, 0, 0, 0, false)
                                     }
-                                } else if let (true, Some(tick), Some(rect)) =
-                                    (playing, p.pip_tick, p.player_rect)
-                                {
-                                    tick(
-                                        p.media.0,
-                                        if p.pinned { QUICK_WIDTH } else { 0 },
-                                        rect.y,
-                                        (rect.width - if p.pinned { QUICK_WIDTH } else { 0 })
-                                            .max(1),
-                                        rect.height,
-                                        !p.modal_open(),
-                                    )
                                 } else {
-                                    portal_tick(p.media.0, sidebar, playing)
+                                    portal_tick(p.media.0, sidebar, playing && !p.modal_open())
                                 }
                             };
                             let native_fg_active = state & (1 << 22) != 0;
@@ -568,15 +571,15 @@ impl Portal {
                 else {
                     break;
                 };
-                if let Some((media, show, width, height, focus, in_stage)) = panel {
+                if let Some((media, show, width, height, focus, edge)) = panel {
                     unsafe {
-                        if let Some(panel_stage) = panel_stage {
-                            let (top, bottom) = if in_stage {
-                                (PipRect::PLAYER_HEADER, PipRect::PLAYER_FOOTER)
-                            } else {
-                                (0, 0)
-                            };
-                            panel_stage(media.0, show, width, height, top, bottom);
+                        if edge != 0 {
+                            portal_floating_panel(
+                                media.0,
+                                edge,
+                                if edge == 1 { 440 } else { 450 },
+                                48 + height,
+                            );
                         } else {
                             portal_panel(media.0, show, width, height);
                         }
@@ -605,7 +608,8 @@ impl Portal {
             pip_tick: player::pip_tick(),
             playback_pause: player::playback_pause(),
             pip_rect: None,
-            player_rect: None,
+            player_edge: 0,
+            stretch,
             profile,
             quality_file,
             bitrate_file,
@@ -626,7 +630,6 @@ impl Portal {
             quick_motion: Default::default(),
             quick_hwnd: 0,
             quick_focus: cx.focus_handle(),
-            quick_trigger_focus: cx.focus_handle().tab_stop(true),
             quick_close_focus: cx.focus_handle().tab_stop(true),
             quick_focus_pending: false,
             quick_scroll: ScrollHandle::new(),
@@ -885,10 +888,21 @@ impl Portal {
                 {
                     player::return_panel_focus(self.quick_hwnd, main.hwnd.get());
                 }
-                if self.player_rect.is_some() {
-                    self.quick_trigger_focus.focus(w);
-                } else {
-                    self.focus.focus(w);
+                self.focus.focus(w);
+            }
+            Action::ToggleStretch => {
+                let next = !self.stretch;
+                match preferences::quality_json(
+                    &self.quality_file,
+                    [("player.stretch", f32::from(next))].into_iter(),
+                )
+                .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
+                {
+                    Ok(()) => {
+                        self.stretch = next;
+                        unsafe { portal_stretch(self.media.0, next) };
+                    }
+                    Err(err) => self.notice = msg!("Could not save settings: {e}", e = err),
                 }
             }
             Action::TogglePause => {
@@ -1574,6 +1588,7 @@ impl Portal {
         }
         if self.presentation == Presentation::Player && self.presentation.shows_video(self.status) {
             match e.keystroke.key.as_str() {
+                "f8" => self.act(Action::ToggleStretch, window, cx),
                 "space" if self.can_pause() => self.act(Action::TogglePause, window, cx),
                 "f11" => self.act(Action::Fullscreen, window, cx),
                 "escape" if self.quick_open => self.act(Action::CloseQuick, window, cx),
@@ -2210,6 +2225,9 @@ impl Render for Portal {
                 .overflow_hidden()
                 .text_color(rgb(TEXT))
                 .on_key_down(cx.listener(|p, e, w, cx| p.quick_input(e, w, cx)))
+                .when(!drawer_visible && self.player_edge == 1, |d| {
+                    d.child(self.playback_chrome(cx))
+                })
                 .when(drawer_visible, |d| d.child(self.quick_panel(cx)))
                 .when(!drawer_visible && self.connection_unstable, |d| {
                     d.child(Self::connection_warning())
@@ -2226,6 +2244,9 @@ impl Render for Portal {
                             .text_sm()
                             .child(self.feedback_text.clone()),
                     )
+                })
+                .when(!drawer_visible && self.player_edge == 2, |d| {
+                    d.child(self.playback_chrome(cx))
                 })
                 .into_any_element();
         }
@@ -2269,16 +2290,6 @@ impl Render for Portal {
             })
             .flatten();
         let height = f32::from(window.viewport_size().height);
-        let capture_requested = self.setting_value("frameGenerationBackend") as u32
-            >= next_boost_fg::FIRST_EXTERNAL
-            && self.setting_value("multiplier") > 1.;
-        self.player_rect = (player
-            && self.pip_tick.is_some()
-            && !self.fullscreen
-            && !capture_requested
-            && self.next_boost_fg.pid().is_none())
-        .then(|| PipRect::for_player(width as i32, height as i32))
-        .flatten();
         let waiting = page == Page::Stream && (self.status == 1 || confirming);
         let compact = width <= 1140.;
         let sidebar_width = if compact {
@@ -2454,9 +2465,6 @@ impl Render for Portal {
                     })
                     .child(col.relative().top(offset).opacity(opacity)),
             )
-            .when(self.player_rect.is_some(), |root| {
-                root.child(self.playback_chrome(cx))
-            })
             .when_some(
                 self.pip_rect
                     .filter(|_| !dialog && self.presentation.shows_video(self.status)),
