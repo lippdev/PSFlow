@@ -4,7 +4,7 @@
 
 Juega con tu PlayStation 5 desde un PC Windows a través de la red local. PSFlow procesa el vídeo con la GPU del PC. Durante la partida puedes ajustar la imagen o abrir el panel lateral para comprobar cuánto vídeo llega de la consola.
 
-[**Descargar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.4/PSFlow-Setup.exe) · [Notas de la versión en inglés](docs/releases/0.1.0-beta.4.md) · [Pruebas en main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Descargar para Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.5/PSFlow-Setup.exe) · [Notas de la versión en inglés](docs/releases/0.1.0-beta.5.md) · [Pruebas en main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ## Conecta tu PS5
 
@@ -14,6 +14,8 @@ Juega con tu PlayStation 5 desde un PC Windows a través de la red local. PSFlow
 4. En PSFlow, selecciona **Emparejar consola**. Elige el PS5 que aparece en la red o introduce su dirección IP. Escribe el ID de tu cuenta de PSN y los ocho dígitos que aparecen en el televisor. Selecciona **Conectar** para empezar a jugar. Windows protege el perfil en `%LOCALAPPDATA%\PortalPS5`.
 
 Para probar el reproductor con un archivo, selecciona **Vista general → Probar vídeo local** o ejecuta `psflow.exe --test-video "C:/videos/prueba.mp4"`. Este modo guarda por separado los ajustes de vídeo y los registros. [Guía de reproducción local en inglés](docs/local-playback.md)
+
+Antes de conectar, elige la resolución de la transmisión (720p o 1080p), el códec (H.265 o H.264), el rango dinámico y el bitrate. HDR requiere H.265. PSFlow recuerda tus ajustes en la próxima conexión.
 
 ## Actualizaciones y comentarios
 
@@ -29,7 +31,7 @@ En **Ajustes → Enviar comentarios en GitHub**, el navegador abre un informe co
 | **Transmisión** | Muestra la tasa de bits recibida durante el último segundo, el límite actual, los fotogramas por segundo recibidos y decodificados y los fotogramas perdidos desde el inicio de la sesión. El nuevo límite se aplica en la próxima conexión. |
 | **Conexión inestable** | Aparece sobre el juego cuando se detectan pérdidas o interrupciones. Desaparece tras tres segundos de recepción estable. |
 | **F11** | Alterna la pantalla completa sin bordes. |
-| **F9** | Vuelve al panel con imagen en imagen cuando la captura externa está desactivada. Selecciona **Ampliar** para volver al reproductor. |
+| **F9** | Vuelve al panel con imagen en imagen y pausa la captura externa hasta que amplíes el vídeo. Selecciona **Ampliar** para volver al reproductor. |
 | **Espacio** | Pausa o reanuda la reproducción cuando el motor lo permite. El fotograma actual sigue visible. |
 
 **Tab** recorre los controles del panel lateral. **Re Pág/Av Pág** desplaza el contenido y **Esc** cierra primero el selector y después el panel.

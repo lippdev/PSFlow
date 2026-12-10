@@ -20,6 +20,7 @@ unsafe extern "system" {
     fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
     fn IsWindowVisible(hwnd: isize) -> i32;
+    fn IsChild(parent: isize, child: isize) -> i32;
     fn GetForegroundWindow() -> isize;
     fn GetWindow(hwnd: isize, command: u32) -> isize;
     fn SendMessageW(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isize;
@@ -36,6 +37,14 @@ unsafe extern "C" {
     fn portal_new(parent: isize, log: *const u16) -> *mut c_void;
     fn portal_free(media: *mut c_void);
     fn portal_tick(media: *mut c_void, sidebar: i32, show: bool) -> i32;
+    fn portal_tick_rect(
+        media: *mut c_void,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        show: bool,
+    ) -> i32;
     fn portal_quality(media: *mut c_void, values: *const f32, count: usize) -> bool;
 }
 fn hwnd(window: &Window) -> isize {
@@ -115,6 +124,13 @@ fn main() {
         assert!(unsafe { portal_quality(media, values.as_ptr(), values.len()) });
         unsafe { portal_tick(media, 0, false) };
         let video = owned_video(parent, popup);
+        for _ in 0..2 {
+            unsafe { portal_tick_rect(media, 12, 16, 320, 180, false) };
+            assert_ne!(unsafe { IsChild(parent, video) }, 0, "PiP must embed the video");
+            unsafe { portal_tick(media, 0, false) };
+            assert_eq!(unsafe { IsChild(parent, video) }, 0);
+            assert_eq!(owned_video(parent, popup), video);
+        }
         let mut before = [0; 4];
         let mut after = [0; 4];
         assert_ne!(unsafe { GetWindowRect(video, &mut before) }, 0);

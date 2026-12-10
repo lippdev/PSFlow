@@ -2,6 +2,11 @@
 
 int main() {
     using namespace veyra::remoteplay;
+    // New and previously paired consoles use HEVC, including after a reconnect.
+    if (psflow::sessionCodec(VideoProfile{}.codec, false) != Codec::H265 ||
+        psflow::sessionCodec(Codec::H265, false) != Codec::H265 ||
+        psflow::sessionCodec(Codec::H265Hdr, false) != Codec::H265Hdr ||
+        psflow::sessionCodec(Codec::H265, true) != Codec::H264) return 26;
     psflow::RemoteConnection health;
     SessionInbox::Snapshot s;
     s.state = SessionState::Streaming;
