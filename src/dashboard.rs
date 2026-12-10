@@ -1961,6 +1961,15 @@ impl Portal {
             .child(label.into())
     }
 
+    fn section_heading(title: &'static str) -> Div {
+        div()
+            .font_family(DISPLAY_FONT)
+            .text_size(px(20.))
+            .line_height(relative(1.12))
+            .font_weight(FontWeight::BOLD)
+            .child(TrackedText::new(title, -0.025))
+    }
+
     fn flow_lead(
         title: &'static str,
         description: &'static str,
@@ -1974,14 +1983,7 @@ impl Portal {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(px(20.))
-                            .line_height(relative(1.12))
-                            .font_weight(FontWeight::BOLD)
-                            .child(TrackedText::new(title, -0.025)),
-                    )
+                    .child(Self::section_heading(title))
                     .when_some(master, |d, control| d.child(control)),
             )
             .child(
@@ -2801,9 +2803,15 @@ impl Portal {
                 .gap_1()
                 .flex_1()
                 .min_w(px(146.))
-                .text_size(px(13.))
-                .text_color(rgb(SUBTLE))
-                .child(label)
+                .child(
+                    div()
+                        .font_family(BODY_FONT)
+                        .text_size(px(15.5))
+                        .line_height(relative(1.28))
+                        .font_weight(FontWeight(650.))
+                        .text_color(rgb(TEXT))
+                        .child(label),
+                )
         };
         let group = |control: Control, label, base| {
             let disabled = control == Control::Range && self.stream_video.codec == 0;
@@ -2813,9 +2821,9 @@ impl Portal {
                 .p(px(3.))
                 .gap(px(2.))
                 .rounded_md()
-                .bg(rgb(BUTTON))
+                .bg(rgb(PANEL))
                 .border_1()
-                .border_color(rgb(BORDER));
+                .border_color(rgb(CONTROL_BORDER));
             for (option, value) in control.choices().into_iter().enumerate() {
                 let selected = self.stream_video.selected(control) == option;
                 let face = div()
@@ -2825,9 +2833,12 @@ impl Portal {
                     .items_center()
                     .h(px(32.))
                     .rounded_md()
-                    .text_color(rgb(if selected { TEXT } else { SUBTLE }))
+                    .font_family(MONO_FONT)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(if selected { ACCENT } else { MUTED }))
                     .when(selected, |d| {
-                        d.bg(rgb(0x40384e)).border_1().border_color(rgb(0x635472))
+                        d.bg(rgb(BUTTON)).border_1().border_color(rgb(ACCENT))
                     })
                     .child(value);
                 segments = if disabled {
@@ -2863,12 +2874,7 @@ impl Portal {
             .border_t_1()
             .border_color(rgb(BORDER))
             .p_4()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("Stream settings")),
-            )
+            .child(Self::section_heading(tr("Stream settings")))
             .child(
                 row()
                     .child(group(Control::Resolution, tr("Stream resolution"), 48100))
@@ -2921,12 +2927,7 @@ impl Portal {
         panel_surface()
             .mt_3()
             .p_4()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("Image quality")),
-            )
+            .child(Self::section_heading(tr("Image quality")))
             .child(controls.w_full())
     }
 
