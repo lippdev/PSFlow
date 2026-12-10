@@ -11,6 +11,7 @@ mod player;
 mod preferences;
 mod quality;
 mod setup;
+mod stream_video;
 mod typography;
 mod updates;
 
@@ -54,7 +55,14 @@ unsafe extern "C" {
     fn portal_login(media: *mut c_void, pin: *const std::ffi::c_char);
     fn portal_new(parent: isize, log: *const u16) -> *mut c_void;
     fn portal_free(media: *mut c_void);
-    fn portal_open(media: *mut c_void, file: *const u16, wake: bool, bitrate_kbps: u32) -> i32;
+    fn portal_open_video(
+        media: *mut c_void,
+        file: *const u16,
+        wake: bool,
+        bitrate_kbps: u32,
+        height: u32,
+        codec: u32,
+    ) -> i32;
     fn portal_preview(media: *mut c_void, file: *const u16) -> bool;
     fn portal_capture_window(media: *mut c_void) -> isize;
     fn portal_stop(media: *mut c_void);
@@ -99,6 +107,7 @@ enum Page {
 }
 #[derive(Clone, Copy)]
 enum Action {
+    StreamVideo(stream_video::Control, usize),
     CaptureCadence,
     OpenReport,
     CloseQuick,
@@ -159,6 +168,7 @@ struct Portal {
     profile: PathBuf,
     quality_file: PathBuf,
     bitrate_file: PathBuf,
+    stream_video: stream_video::StreamVideo,
     language_file: PathBuf,
     bitrate: u32,
     main_window: WindowHandle<Portal>,
@@ -212,6 +222,7 @@ struct Portal {
     cancel_focus: FocusHandle,
     input_focus: [FocusHandle; 3],
     bitrate_focus: FocusHandle,
+    stream_focus: [FocusHandle; 3],
     search_focus: FocusHandle,
     discovery: discovery::State,
 }
@@ -259,6 +270,7 @@ impl Portal {
             .and_then(|value| value.trim().parse().ok())
             .filter(|value| BITRATES.contains(value))
             .unwrap_or(DEFAULT_BITRATE);
+        let mut stream_video = stream_video::StreamVideo::defaults();
         let fields = quality::schema();
         let mut values: Vec<_> = fields.iter().map(|f| f.initial).collect();
         let media = Media(unsafe {
@@ -276,6 +288,7 @@ impl Portal {
             notice = tr("The video surface is unavailable.").into()
         } else {
             if let Ok(saved) = preferences::read_quality(&quality_file) {
+                stream_video.load(&saved);
                 for (value, field) in values.iter_mut().zip(&fields) {
                     if let Some(v) = saved.get(field.path).and_then(|entry| entry.as_f64()) {
                         *value = v as f32;
@@ -602,6 +615,7 @@ impl Portal {
             profile,
             quality_file,
             bitrate_file,
+            stream_video,
             language_file,
             bitrate,
             main_window: window.window_handle().downcast().unwrap(),
@@ -659,6 +673,7 @@ impl Portal {
             cancel_focus: cx.focus_handle().tab_stop(true),
             input_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             bitrate_focus: cx.focus_handle().tab_stop(true),
+            stream_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             search_focus: cx.focus_handle().tab_stop(true),
             discovery: discovery::State::Searching,
         };
@@ -734,7 +749,10 @@ impl Portal {
             w,
             matches!(
                 action,
-                Action::Bitrate(_) | Action::ChooseSetting(..) | Action::Language(_)
+                Action::Bitrate(_)
+                    | Action::StreamVideo(..)
+                    | Action::ChooseSetting(..)
+                    | Action::Language(_)
             ),
         );
         if Window::window_handle(w) != self.main_window.into() {
@@ -1146,7 +1164,14 @@ impl Portal {
                     self.act(Action::Page(Page::Pair), w, cx);
                     return;
                 } else if unsafe {
-                    portal_open(self.media.0, file.as_ptr(), wake, self.bitrate * 1000)
+                    portal_open_video(
+                        self.media.0,
+                        file.as_ptr(),
+                        wake,
+                        self.bitrate * 1000,
+                        self.stream_video.height,
+                        self.stream_video.codec,
+                    )
                 } != 0
                 {
                     self.notice = tr("Could not reach the PS5.").into()
@@ -1179,6 +1204,15 @@ impl Portal {
                 );
                 self.presentation = Presentation::Hidden;
                 self.pip_rect = None;
+            }
+            Action::StreamVideo(control, option) => {
+                let next = self.stream_video.choose(control, option);
+                match preferences::quality_json(&self.quality_file, next.entries().into_iter())
+                    .and_then(|bytes| preferences::write_atomic(&self.quality_file, &bytes))
+                {
+                    Ok(()) => self.stream_video = next,
+                    Err(err) => self.notice = msg!("Could not save settings: {e}", e = err),
+                }
             }
             Action::Bitrate(requested) => {
                 match std::fs::write(&self.bitrate_file, requested.to_string()) {
@@ -1282,7 +1316,13 @@ impl Portal {
             self.fields
                 .iter()
                 .zip(&next)
-                .filter_map(|(f, &v)| scope.contains(f).then_some((f.path, v))),
+                .filter_map(|(f, &v)| scope.contains(f).then_some((f.path, v)))
+                .chain(
+                    stream_video::StreamVideo::defaults()
+                        .entries()
+                        .into_iter()
+                        .filter(|_| scope == ResetScope::All),
+                ),
         );
         let bandwidth =
             (scope == ResetScope::All).then_some((self.bitrate_file.as_path(), DEFAULT_BITRATE));
@@ -1306,6 +1346,7 @@ impl Portal {
                     self.previous_multiplier = DEFAULT_FG_TOGGLE_MULTIPLIER;
                 }
                 if scope == ResetScope::All {
+                    self.stream_video = stream_video::StreamVideo::defaults();
                     self.bitrate = DEFAULT_BITRATE;
                     msg!(
                         "Video defaults saved. The {DEFAULT_BITRATE} Mbps limit takes effect on the next connection.",
@@ -1414,6 +1455,7 @@ impl Portal {
             self.close_menu(window, true);
         } else {
             let cursor = match spec {
+                chrome::MenuSpec::Stream(control) => self.stream_video.selected(control),
                 chrome::MenuSpec::Language => i18n::selected(),
                 chrome::MenuSpec::Bitrate => BITRATES
                     .iter()
@@ -1477,6 +1519,7 @@ impl Portal {
 
     fn menu_action(&self, spec: chrome::MenuSpec, option: usize) -> Action {
         match spec {
+            chrome::MenuSpec::Stream(control) => Action::StreamVideo(control, option),
             chrome::MenuSpec::Language => Action::Language(option),
             chrome::MenuSpec::Bitrate => Action::Bitrate(BITRATES[option]),
             chrome::MenuSpec::Mode { field } => {
@@ -2370,7 +2413,7 @@ impl Render for Portal {
                 col = col.child(
                     div()
                         .child(self.console_card(width, split, cx))
-                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.streaming_card(compact, cx))
                         .child(self.overview_footer(cx)),
                 );
             }
@@ -2390,7 +2433,7 @@ impl Render for Portal {
                     }
                     col = col
                         .child(self.console_card(width, split, cx))
-                        .child(self.streaming_card(split, compact, cx))
+                        .child(self.streaming_card(compact, cx))
                         .child(self.overview_footer(cx));
                 }
             }

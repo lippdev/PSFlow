@@ -83,13 +83,22 @@ API bool portal_pair_finish(Registration* r,const wchar_t* profile) noexcept {
         return remoteplay::saveProfile(profile,r->saved);
     }catch(...){return false;}
 }
-API int portal_open(Player* p,const wchar_t* profile,bool wake,uint32_t bitrateKbps) noexcept {
+static int openSession(Player* p,const wchar_t* profile,bool wake,uint32_t bitrateKbps,
+                       std::optional<std::pair<uint32_t,uint32_t>> video) noexcept {
     try {auto saved=remoteplay::loadProfile(profile);if(!saved)return -1;
         if(wake)return remoteplay::wakeLocalPs5(*saved).ok?0:-2;
-        wchar_t codec[5]{};
-        const bool useAvc=GetEnvironmentVariableW(L"PSFLOW_VIDEO_CODEC",codec,5)==4 &&
-                          _wcsicmp(codec,L"h264")==0;
-        saved->video.codec=psflow::sessionCodec(saved->video.codec,useAvc);
+        if(video){
+            const auto [height,codec]=*video;
+            if((height!=720 && height!=1080) || codec>2)return -4;
+            saved->video.width=height==720?1280:1920;
+            saved->video.height=height;
+            saved->video.codec=static_cast<remoteplay::Codec>(codec);
+        }else{
+            wchar_t codec[5]{};
+            const bool useAvc=GetEnvironmentVariableW(L"PSFLOW_VIDEO_CODEC",codec,5)==4 &&
+                              _wcsicmp(codec,L"h264")==0;
+            saved->video.codec=psflow::sessionCodec(saved->video.codec,useAvc);
+        }
         saved->video.bitrateKbps=bitrateKbps;
         if(saved->video.validate())return -4;
         source::RemotePlayConnectDesc desc;desc.request=std::move(*saved);
@@ -99,6 +108,13 @@ API int portal_open(Player* p,const wchar_t* profile,bool wake,uint32_t bitrateK
     }catch(...){return -3;}
 }
 API void portal_event(const char* event){if(event)log::info("session-ui",event);}
+API int portal_open(Player* p,const wchar_t* profile,bool wake,uint32_t bitrateKbps) noexcept {
+    return openSession(p,profile,wake,bitrateKbps,std::nullopt);
+}
+API int portal_open_video(Player* p,const wchar_t* profile,bool wake,uint32_t bitrateKbps,
+                          uint32_t height,uint32_t codec) noexcept {
+    return openSession(p,profile,wake,bitrateKbps,std::pair{height,codec});
+}
 static LRESULT CALLBACK panelFrame(HWND panel,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_NCCALCSIZE)return 0;
     if(msg==WM_NCHITTEST && (GetWindowLongPtrW(panel,GWL_EXSTYLE)&WS_EX_TRANSPARENT))return HTTRANSPARENT;

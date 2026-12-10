@@ -4,6 +4,12 @@
   "decimal": ",",
   "group": ".",
   "messages": {
+    "Stream resolution": "Resolución de la transmisión",
+    "Video codec": "Códec de vídeo",
+    "Dynamic range": "Rango dinámico",
+    "HDR requires H.265.": "HDR requiere H.265.",
+    "Resolution applies to the incoming PS5 stream.": "La resolución se aplica al vídeo recibido de la PS5.",
+    "Choose the video settings for your next connection.": "Elige los ajustes de vídeo de la próxima conexión.",
     "+ Add IP address": "+ Añadir dirección IP",
     "+ Add by IP": "+ Añadir por IP",
     "1080p · default": "1080p · predeterminado",

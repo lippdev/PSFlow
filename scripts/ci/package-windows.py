@@ -91,7 +91,7 @@ def smoke(stage, version):
             import _ctypes
             _ctypes.FreeLibrary(codec._handle)
         bridge = ctypes.WinDLL(str(stage / "portal_media.dll"))
-        for name in ("portal_open", "portal_tick", "portal_reception_stats_v1", "portal_quality"):
+        for name in ("portal_open", "portal_open_video", "portal_tick", "portal_reception_stats_v1", "portal_quality"):
             getattr(bridge, name)
         # Unload before TemporaryDirectory removes the staged files on Windows.
         _ctypes.FreeLibrary(bridge._handle)

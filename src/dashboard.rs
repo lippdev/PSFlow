@@ -2791,14 +2791,70 @@ impl Portal {
         )
     }
 
-    pub(super) fn streaming_card(&self, split: bool, compact: bool, cx: &Context<Self>) -> Div {
-        let mut bitrate = Self::setting_row(
-            tr("Bitrate"),
-            tr("Bandwidth limit for streaming over your local network."),
+    pub(super) fn streaming_card(&self, compact: bool, cx: &Context<Self>) -> Div {
+        use stream_video::Control;
+        let mut inline = div().flex().flex_wrap().gap_2();
+        for (i, (control, label)) in [
+            (Control::Resolution, tr("Stream resolution")),
+            (Control::Codec, tr("Video codec")),
+            (Control::Range, tr("Dynamic range")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let options = control.choices();
+            let index = self.stream_video.selected(control);
+            let spec = chrome::MenuSpec::Stream(control);
+            let select = if control == Control::Range && self.stream_video.codec == 0 {
+                div()
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .rounded_md()
+                    .bg(rgb(BUTTON))
+                    .text_color(rgb(MUTED))
+                    .child("SDR")
+                    .into_any_element()
+            } else {
+                let trigger = Self::button_base(48_100 + i, Action::OpenMenu(spec), cx)
+                    .track_focus(&self.stream_focus[i])
+                    .focus(|d| d.shadow(chrome::focus_ring()))
+                    .min_h(px(40.))
+                    .min_w(px(114.))
+                    .justify_between()
+                    .child(options[index]);
+                self.select_menu(trigger, spec, index, options, false, cx)
+            };
+            inline = inline.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_sm()
+                    .child(label)
+                    .child(select),
+            );
+        }
+        inline = inline.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_sm()
+                .child(tr("Bitrate"))
+                .child(self.bitrate_control(false, cx)),
         );
-        bitrate = bitrate.child(self.bitrate_control(false, cx));
-
-        let controls = div().flex().flex_col().child(bitrate.relative());
+        let controls = div().flex().flex_col().gap_2().child(inline).child(
+            div()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(if self.stream_video.codec == 0 {
+                    tr("HDR requires H.265.")
+                } else {
+                    tr("Resolution applies to the incoming PS5 stream.")
+                }),
+        );
         let controls = [
             (
                 "DLSS 5",
@@ -2837,27 +2893,16 @@ impl Portal {
             .items_start()
             .mt_3()
             .px_4()
-            .when(!split, |d| d.flex_col())
+            .flex_col()
             .gap(px(if compact { 24. } else { 40. }))
             .pt(px(if compact { 24. } else { 32. }))
             .pb(px(if compact { 16. } else { 24. }))
-            .child(
-                Self::flow_lead(
-                    tr("Quick settings for video"),
-                    tr("Set the bandwidth limit and turn features on or off before connecting."),
-                    None,
-                )
-                .when(split, |d| {
-                    d.w(relative(if compact { 0.30 } else { 0.35 }))
-                        .flex_shrink_0()
-                }),
-            )
-            .child(
-                controls
-                    .min_w_0()
-                    .when(split, |d| d.flex_1())
-                    .when(!split, |d| d.w_full()),
-            )
+            .child(Self::flow_lead(
+                tr("Quick settings for video"),
+                tr("Choose the video settings for your next connection."),
+                None,
+            ))
+            .child(controls.min_w_0().w_full())
     }
 
     fn discovery_list(&self, cx: &Context<Self>) -> Div {

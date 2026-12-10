@@ -18,7 +18,7 @@ PSFlow opens in English. Under **Settings → Language**, select **Português (B
 
 To try the player with a file, select **Overview → Test local video** or run `psflow.exe --test-video "C:/videos/test.mp4"`. This mode keeps its own video settings and logs. [Local playback guide](docs/local-playback.md)
 
-PSFlow requests H.265 (HEVC) on each PS5 connection, including consoles paired with earlier versions. To use H.264 for compatibility, set the Windows environment variable `PSFLOW_VIDEO_CODEC` to `h264` before opening PSFlow.
+Before connecting, choose the incoming stream resolution (720p or 1080p), video codec (H.265 or H.264), dynamic range and bitrate. HDR requires H.265. PSFlow remembers the settings for your next connection.
 
 ## Updates and feedback
 

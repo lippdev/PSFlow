@@ -118,6 +118,7 @@ impl Session {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum MenuSpec {
+    Stream(super::stream_video::Control),
     Bitrate,
     Language,
     Mode {
@@ -133,6 +134,7 @@ pub(super) enum MenuSpec {
 impl MenuSpec {
     pub(super) fn len(self) -> usize {
         match self {
+            Self::Stream(_) => 2,
             Self::Bitrate => super::BITRATES.len(),
             Self::Language => super::i18n::LANGUAGES.len(),
             Self::Mode { .. } => 2,
