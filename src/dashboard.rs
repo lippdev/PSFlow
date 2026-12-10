@@ -782,119 +782,61 @@ impl Portal {
     }
 
     pub(super) fn playback_chrome(&self, cx: &Context<Self>) -> Div {
-        let bar = || {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_6()
-                .gap_3()
-                .bg(rgb(0x141519))
-                .border_color(rgb(BORDER))
-        };
-        let button = |id, label, glyph, action| {
-            Self::button_base(id, action, cx)
-                .gap_2()
-                .child(icon(glyph, TEXT))
-                .child(label)
-        };
-        let (status, color) = self.connection_status();
-        div()
-            .absolute()
-            .inset_0()
-            .child(
-                bar()
-                    .top_0()
-                    .h(px(PipRect::PLAYER_HEADER as f32))
-                    .border_b_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(brand_mark(32.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(
-                                        if self.local_preview {
-                                            tr("Local video")
-                                        } else {
-                                            "PlayStation 5"
-                                        },
-                                    ))
-                                    .child(div().text_sm().text_color(rgb(MUTED)).child(
-                                        if self.local_preview {
-                                            tr("Playback test")
-                                        } else {
-                                            "Remote Play · PS5"
-                                        },
-                                    )),
-                            ),
-                    )
-                    .child(button(
-                        91_020,
-                        if self.local_preview {
-                            tr("Close video")
-                        } else {
-                            tr("Disconnect")
-                        },
-                        "Power.svg",
-                        Action::Stop,
-                    )),
-            )
-            .child(
-                bar()
-                    .bottom_0()
-                    .h(px(PipRect::PLAYER_FOOTER as f32))
-                    .border_t_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(Self::inline_status(status, color))
-                            .when_some(
-                                player::motion_metric(
-                                    self.next_boost_fg.final_fps,
-                                    &self.next_boost_fg.status,
-                                ),
-                                |d, fps| d.child(Self::player_pill(fps, None)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(self.can_pause(), |d| d.child(self.pause_button(cx)))
-                            .child(
-                                button(
-                                    91_021,
-                                    tr("Quick settings · F10"),
-                                    "Settings2.svg",
-                                    Action::OpenQuick,
-                                )
-                                .track_focus(&self.quick_trigger_focus),
-                            )
-                            .child(button(
-                                91_022,
-                                "PiP · F9",
-                                "PictureInPicture2.svg",
-                                Action::TogglePip,
-                            ))
-                            .child(button(
-                                91_023,
-                                tr("Full screen · F11"),
-                                "Maximize.svg",
-                                Action::Fullscreen,
-                            )),
-                    ),
-            )
+        let row = div()
+            .w_full()
+            .h(px(48.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_2()
+            .gap_1();
+        if self.player_edge == 1 {
+            row.child(brand_mark(24.))
+                .child(if self.local_preview {
+                    tr("Local video")
+                } else {
+                    "PS5"
+                })
+                .child(Self::button(
+                    91020,
+                    if self.local_preview {
+                        tr("Close video")
+                    } else {
+                        tr("Disconnect")
+                    },
+                    Action::Stop,
+                    cx,
+                ))
+                .child(Self::button(91022, "PiP · F9", Action::TogglePip, cx))
+                .child(Self::button(
+                    91023,
+                    if self.fullscreen {
+                        tr("Exit full screen · F11")
+                    } else {
+                        tr("Full screen · F11")
+                    },
+                    Action::Fullscreen,
+                    cx,
+                ))
+        } else {
+            row.child(Self::button(
+                91025,
+                if self.stretch {
+                    tr("Stretch to fit")
+                } else {
+                    tr("Keep aspect ratio")
+                },
+                Action::ToggleStretch,
+                cx,
+            ))
+            .when(self.can_pause(), |d| d.child(self.pause_button(cx)))
+            .child(Self::button(
+                91021,
+                tr("Quick settings · F10"),
+                Action::OpenQuick,
+                cx,
+            ))
+        }
     }
 
     fn transmission_panel(&self, cx: &Context<Self>) -> Div {
