@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import tomllib
 from zipfile import ZipFile, ZIP_DEFLATED
+from amd_runtimes import stage_amd_runtimes
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -117,6 +118,8 @@ def package(args):
         config = stage / "runtime_local/config"
         config.mkdir(parents=True)
         shutil.copy2(ROOT / "assets/ngx-local.json", config)
+        if args.amd_runtimes:
+            stage_amd_runtimes(args.amd_runtimes, stage / "runtime_local")
         copy_media_libraries(stage, [*(p / "bin" for p in args.prefix), args.dovi / "bin"])
         shaders = args.native / "veyra/shaders"
         for shader in shaders.rglob("*.dxil"):
@@ -150,4 +153,5 @@ if __name__ == "__main__":
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--prefix", required=True, action="append", type=Path)
     parser.add_argument("--sdk", action="append", default=[], type=Path)
+    parser.add_argument("--amd-runtimes", type=Path, help="Directory containing optional AMD provider bundles")
     package(parser.parse_args())

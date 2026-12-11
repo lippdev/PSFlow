@@ -320,6 +320,10 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
         | (unsigned(state.hudSubtitlesActive)<<3)):0u;
     if(show && GetTickCount64()-p->lastSample>=1000){
         p->lastSample=GetTickCount64();
+        if(p->quality.sr && (p->quality.videoSrQuality==engine::kVideoSrFsr ||
+           (p->quality.dualSrEnabled && p->quality.dualSrQuality==engine::kVideoSrFsr)))
+            log::info("fsr-sr",std::format("requested=true srActive={} provider={}",state.srActive,
+                state.srActive && !state.fsrSrProviderVersion.empty()?state.fsrSrProviderVersion:"unconfirmed"));
         log::info("session-sample",std::format("source={} sourceNominalFps={:.2f} receivedFps={:.2f} decodedFps={:.2f} ratesReady={} frames={} generated={} processCpuP95Ms={:.2f} presentCpuP95Ms={:.2f} lateP95Ms={:.2f} video={}x{} videoHwnd={:#x}",
           state.remotePlay?"ps5":"file",state.nominalSourceFps,state.remoteStream.receivedFps,state.remoteStream.decodedFps,state.remoteStream.ratesReady,state.frames,state.generated,state.processCpuP95Ms,state.presentCpuP95Ms,state.lateP95Ms,w,h,reinterpret_cast<uintptr_t>(p->video)));
         if(vfg)log::info("vfg-state",std::format("revision={} multiplier={} vfgPresented={} hudRequested={} hudStatic={} hudDynamic={} reticle={} subtitles={} realPresents={} syntheticPresents={} syntheticExpired={} seedEvals={} realPresentFps={:.2f} syntheticPresentFps={:.2f}",
@@ -345,6 +349,7 @@ API int portal_tick_rect(Player* p,int x,int y,int width,int height,bool show){
     return tickPresentation(p,0,show,&viewport);
 }
 API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
+    static_assert(static_cast<int>(engine::NrRuntime::LmxxfAmd)==4);
     try {
         struct : engine::EnhancementSettings { int finalFpsOnly=0; } q;
         size_t i=0;
