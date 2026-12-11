@@ -26,6 +26,7 @@ struct Player {
     psflow::RemoteConnection connection;
     remoteplay::ControllerInput pad;
     bool padStarted=false, externalFg=false, detached=false;
+    bool reflexRequested=false, antiLagRequested=false;
     explicit Player(HWND window):parent(window),video(CreateWindowExW(0,L"STATIC",nullptr,
         WS_CHILD|WS_CLIPSIBLINGS,0,0,1,1,window,nullptr,GetModuleHandleW(nullptr),nullptr)) {}
     ~Player(){portal_cancel_measure();engine.stop();pad.stop();if(video)DestroyWindow(video);}
@@ -320,6 +321,10 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
         | (unsigned(state.hudSubtitlesActive)<<3)):0u;
     if(show && GetTickCount64()-p->lastSample>=1000){
         p->lastSample=GetTickCount64();
+        if(p->quality.sr && (p->quality.videoSrQuality==engine::kVideoSrFsr ||
+           (p->quality.dualSrEnabled && p->quality.dualSrQuality==engine::kVideoSrFsr)))
+            log::info("fsr-sr",std::format("requested=true srActive={} provider={}",state.srActive,
+                state.srActive && !state.fsrSrProviderVersion.empty()?state.fsrSrProviderVersion:"unconfirmed"));
         log::info("session-sample",std::format("source={} sourceNominalFps={:.2f} receivedFps={:.2f} decodedFps={:.2f} ratesReady={} frames={} generated={} processCpuP95Ms={:.2f} presentCpuP95Ms={:.2f} lateP95Ms={:.2f} video={}x{} videoHwnd={:#x}",
           state.remotePlay?"ps5":"file",state.nominalSourceFps,state.remoteStream.receivedFps,state.remoteStream.decodedFps,state.remoteStream.ratesReady,state.frames,state.generated,state.processCpuP95Ms,state.presentCpuP95Ms,state.lateP95Ms,w,h,reinterpret_cast<uintptr_t>(p->video)));
         if(vfg)log::info("vfg-state",std::format("revision={} multiplier={} vfgPresented={} hudRequested={} hudStatic={} hudDynamic={} reticle={} subtitles={} realPresents={} syntheticPresents={} syntheticExpired={} seedEvals={} realPresentFps={:.2f} syntheticPresentFps={:.2f}",
@@ -329,10 +334,13 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
     const int effects = (int(state.applied.multiplier) << 8)
         | (int(state.nrActive) << 12) | (int(state.applying || state.nrPreparing) << 13)
         | (int(!state.backendWarning.empty()) << 14) | (int(state.srActive)<<15)
-        | (int(state.applied.antiAlias.enabled)<<16) | (int(state.applied.antiAlias.method)<<17)
+        | (int(state.applied.antiAlias.enabled && !state.antiAliasPassThrough)<<16) | ((int(state.applied.antiAlias.method)&3)<<17) | ((int(state.applied.antiAlias.method)&4)<<28)
         | (int(state.applied.srTarget)<<19) | (int(state.fgActive)<<22)
         | (int(vfgPresented)<<23) | (int(hud)<<24);
-    return int(state.transport) | effects | (int(p->connection.unstable)<<28) | (int(receptionUpdated)<<29);
+    const bool reflexActive=state.presentationEffective.nvidiaLowLatency==engine::NvidiaLowLatency::On;
+    return int(state.transport) | (int(state.presentationEffective.amdAntiLag)<<7)
+        | effects | (int(p->connection.unstable)<<28) | (int(receptionUpdated)<<29)
+        | static_cast<int>(unsigned(reflexActive)<<31);
 }
 API bool portal_reception_stats_v1(Player* p,psflow::ReceptionStats* out) noexcept {
     if(!p || !out || !p->connection.reception)return false;
@@ -345,8 +353,9 @@ API int portal_tick_rect(Player* p,int x,int y,int width,int height,bool show){
     return tickPresentation(p,0,show,&viewport);
 }
 API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
+    static_assert(static_cast<int>(engine::NrRuntime::LmxxfAmd)==4);
     try {
-        struct : engine::EnhancementSettings { int finalFpsOnly=0; } q;
+        struct : engine::EnhancementSettings { int nvidiaReflex=0, amdAntiLag=0, finalFpsOnly=0; } q;
         size_t i=0;
 #define FIELD(group,label,field,low,high,initial,step) \
         if(i>=count || !std::isfinite(values[i]) || values[i]<low || values[i]>high)return false; \
@@ -377,6 +386,14 @@ API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
         const auto& first=q.nrLayers[0];
         q.nrPolicy=first.sizePolicy;q.model=first.model;q.residual=first.residual;q.nrTemporal=first.temporal;
         if(!p->engine.requestSettings(q))return false;
+        if(p->reflexRequested!=bool(q.nvidiaReflex) || p->antiLagRequested!=bool(q.amdAntiLag)){
+            auto presentation=p->engine.snapshot().presentation;
+            presentation.nvidiaLowLatency=q.nvidiaReflex ? engine::NvidiaLowLatency::On : engine::NvidiaLowLatency::Off;
+            presentation.amdAntiLag=bool(q.amdAntiLag);
+            p->engine.requestPresentation(presentation);
+            p->reflexRequested=bool(q.nvidiaReflex);
+            p->antiLagRequested=presentation.amdAntiLag;
+        }
         p->externalFg=externalCapture && requestedMultiplier>1;
         p->quality=q;return true;
     }catch(...){return false;}

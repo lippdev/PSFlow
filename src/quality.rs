@@ -111,6 +111,9 @@ pub fn normalize(fields: &[Field], values: &mut [f32]) {
     }
     values[multiplier] = values[multiplier].min(fg_limit(backend) as f32);
     let aa_method = values[index("antiAlias.method")] as u32;
+    if aa_method != 1 {
+        values[index("antiAlias.temporal")] = 0.;
+    }
     let aa_quality = index("antiAlias.quality");
     values[aa_quality] = values[aa_quality].min(aa_quality_limit(aa_method) as f32);
 }
@@ -130,7 +133,7 @@ mod tests {
         for f in &fields {
             assert_eq!(scopes.iter().filter(|scope| scope.contains(f)).count(), 1);
         }
-        for (scope, expected) in scopes.into_iter().zip([85, 124, 12]) {
+        for (scope, expected) in scopes.into_iter().zip([85, 124, 14]) {
             let values = scope.defaults(&fields, &edited);
             assert_eq!(
                 values.iter().zip(&edited).filter(|(a, b)| a != b).count(),
@@ -158,6 +161,8 @@ mod tests {
             ("multiplier", 1.),
             ("frameGenerationBackend", 4.),
             ("finalFpsOnly", 0.),
+            ("nvidiaReflex", 0.),
+            ("amdAntiLag", 0.),
         ] {
             assert_eq!(
                 defaults[fields.iter().position(|f| f.path == path).unwrap()],

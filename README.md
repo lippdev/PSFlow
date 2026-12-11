@@ -4,7 +4,7 @@
 
 Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses your GPU to process the video. Open the player sidebar during a game to adjust the image or check how much video is arriving from the console.
 
-[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/download/v0.1.0-beta.6/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.6.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
+[**Download for Windows x64**](https://github.com/lippdev/PSFlow/releases/latest/download/PSFlow-Setup.exe) · [Release notes](docs/releases/0.1.0-beta.7.md) · [![Tests on main](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lippdev/PSFlow/actions/workflows/ci.yml?query=branch%3Amain)
 
 ![PSFlow overview with PS5 pairing and video settings](docs/images/overview.png)
 
@@ -45,8 +45,8 @@ The Windows installer includes the player, Remote Play bridge, media libraries a
 
 | Feature | Where to find it |
 |---|---|
-| Super resolution and anti-aliasing | **Filters & Upscaling** or **Quick settings**. The original stream keeps playing while a supported session prepares super resolution. |
-| DLSS noise reduction | **DLSS 5**. A local runtime installation can offer the optimized variant for RTX 20/30/40 or the original variant for RTX 50. |
+| Super resolution and anti-aliasing | **Filters & Upscaling** or **Quick settings**. The original stream keeps playing while a supported session prepares super resolution. Select **AMD FSR Native AA** or **NVIDIA DLAA** for anti-aliasing at the original frame size. Each requires its GPU runtime. |
+| Neural noise reduction | Under **DLSS 5**, choose the optimized runtime for RTX 20/30/40 or the original runtime for RTX 50. The DLSS 5 page is hidden on Radeon pending a compatible model. [AMD runtime setup](docs/amd-runtimes.md) |
 | Internal NVIDIA VFG | **Frame Generation → Internal**. Optional HUD protection preserves detected interface elements in generated frames. [VFG setup and verification](docs/frame-gen-vfg.md) |
 | Next Boost capture | The Windows installer includes the engine. Under **Frame Generation → External · Next Boost**, choose 2×–6×, HUD protection, a low-latency queue or final FPS. Pinning the sidebar preserves capture dimensions. [Next Boost setup and measurements](docs/frame-gen-next-boost.md) |
 

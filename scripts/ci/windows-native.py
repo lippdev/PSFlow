@@ -126,7 +126,7 @@ def build(work):
         f"-DVEYRA_AMF_SDK_ROOT={work/'amf/amf/public'}", "-DVEYRA_ENABLE_D3D12_DEBUG=OFF",
         "-DVEYRA_ENABLE_EXPERIMENTAL_DLSSNR=ON", "-DCURL_USE_PKGCONFIG=OFF")
     run("cmake", "--build", build_dir, "--parallel", "4", "--target", "portal_media", "remote_connection_test",
-        "remote_vfg_policy_test", "veyra_remoteplay_feedback_wire_tests", "veyra_remoteplay_udp_buffer_tests",
+        "remote_vfg_policy_test", "amd_anti_lag_test", "veyra_remoteplay_feedback_wire_tests", "veyra_remoteplay_udp_buffer_tests",
         "veyra_capture_audio_tests", "veyra_avermedia_carrier_tests", "veyra_hdmi_bitstream_tests")
 
 

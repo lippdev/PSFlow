@@ -2,10 +2,14 @@
 /dist/
 /prototypes/
 /native/*
+!/native/player_capabilities.cpp
+!/native/amd-antilag2/
+!/native/amd-anti-lag.patch
 !/native/CMakeLists.txt
 !/native/prepare-engine.ps1
 !/native/remote-vfg.patch
 !/native/remote-sr.patch
+!/native/native-aa.patch
 !/native/remoteplay-portability.patch
 !/native/remote_sr_replay_test.cpp
 !/native/remote_connection.h
