@@ -28,3 +28,20 @@ Join-Path $qa 'test-video'
 - With Next Boost running, press **F9** to open picture-in-picture and navigate the dashboard. Cancel or confirm a settings reset and check the files in the temporary directory. A saved bandwidth limit applies to the next PS5 connection.
 - Press **Space** to pause. Check for **Playback paused** and two `session-sample` entries with the same frame count. Press **Space** again and verify that frames advance on the same `videoHwnd`.
 - To exercise unlinking, start with a new temporary directory. In its `test-video` subdirectory, create a dummy `console.dat` and pass a nonexistent video path to the launcher. In **Settings**, canceling should preserve the file. Confirming should remove only the dummy file. Keep the fixture offline throughout this test.
+
+## NVIDIA Reflex Low Latency at 1440p
+
+Use **Quick settings → Frame Generation → NVIDIA Reflex Low Latency** during playback. The preference starts off and applies to the PSFlow renderer with either internal or external frame generation. Next Boost controls its own capture queue. When changing Reflex during playback, the confirmation uses the effective state reported by the engine.
+
+The following local replay used an RTX 3070 (Windows driver 32.0.16.2114), a 2560×1440 HEVC file at 60 fps and a 2560×1440 player surface. Super resolution and noise reduction were off. Each combination ran twice, with the second pass in reverse order. The capture window was partially outside the physical desktop to exercise the full-sized render and capture surfaces. For every external run, the Next Boost WGC source reported 2560×1440 and matched the player's video window handle.
+
+| Next Boost | Reflex | Player FPS | Output FPS | GPU-ready p95, first / second run |
+| --- | --- | ---: | ---: | ---: |
+| Off | Off | 60 | 60 | 8.62 / 7.63 ms |
+| Off | On | 60 | 60 | 8.45 / 7.02 ms |
+| 2× | Off | 60 | 120 | 7.21 / 8.62 ms |
+| 2× | On | 60 | 120 | 3.61 / 3.12 ms |
+
+To repeat the comparison, use a separate test profile per run. Set `nvidiaReflex` to 0 or 1 in `test-video/quality.json`. For Next Boost 2×, set `frameGenerationBackend` to 9 and `multiplier` to 2. For baseline playback, use backend 4 and multiplier 1. Confirm `video=2560x1440` in `stream.log` and check for `[reflex] enable status=0` with successful sleep and marker counts on close in the enabled runs.
+
+The table uses eight seconds after four seconds of warm-up. GPU-ready is the median of the player's one-second `gpuReadyP95Ms` samples in each run. Player FPS comes from the change in `displaySubmits` over time. External output FPS comes from Next Boost's reported `@fps`. These values cover local processing and presentation submissions. Measuring controller-to-screen latency requires a live console and a physical input/display measurement.

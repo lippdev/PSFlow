@@ -215,6 +215,7 @@ struct Portal {
     busy: bool,
     status: i32,
     effect_status: i32,
+    reflex_active: bool,
     notice: String,
     pip_notice: bool,
     confirmation: Option<Confirmation>,
@@ -450,6 +451,7 @@ impl Portal {
                                 }
                             };
                             let native_fg_active = state & (1 << 22) != 0;
+                            p.reflex_active = state & (1 << 31) != 0;
                             let connection_unstable = state & (1 << 28) != 0;
                             if connection_unstable != p.connection_unstable {
                                 p.connection_unstable = connection_unstable;
@@ -662,6 +664,7 @@ impl Portal {
             busy: false,
             status: 0,
             effect_status: 0,
+            reflex_active: false,
             notice,
             pip_notice: false,
             confirmation: None,

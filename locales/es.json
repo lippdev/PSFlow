@@ -4,6 +4,8 @@
   "decimal": ",",
   "group": ".",
   "messages": {
+    "NVIDIA Reflex Low Latency": "NVIDIA Reflex Low Latency",
+    "Reduces the player render queue on supported NVIDIA GPUs.": "Reduce la cola de renderizado del reproductor en GPU NVIDIA compatibles.",
     "Keep aspect ratio": "Mantener proporción",
     "Stretch to fit": "Estirar para llenar",
     "Stream settings": "Ajustes de transmisión",

@@ -26,6 +26,7 @@ struct Player {
     psflow::RemoteConnection connection;
     remoteplay::ControllerInput pad;
     bool padStarted=false, externalFg=false, detached=false;
+    bool reflexRequested=false;
     explicit Player(HWND window):parent(window),video(CreateWindowExW(0,L"STATIC",nullptr,
         WS_CHILD|WS_CLIPSIBLINGS,0,0,1,1,window,nullptr,GetModuleHandleW(nullptr),nullptr)) {}
     ~Player(){portal_cancel_measure();engine.stop();pad.stop();if(video)DestroyWindow(video);}
@@ -332,7 +333,9 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
         | (int(state.applied.antiAlias.enabled)<<16) | (int(state.applied.antiAlias.method)<<17)
         | (int(state.applied.srTarget)<<19) | (int(state.fgActive)<<22)
         | (int(vfgPresented)<<23) | (int(hud)<<24);
-    return int(state.transport) | effects | (int(p->connection.unstable)<<28) | (int(receptionUpdated)<<29);
+    const bool reflexActive=state.presentationEffective.nvidiaLowLatency==engine::NvidiaLowLatency::On;
+    return int(state.transport) | effects | (int(p->connection.unstable)<<28) | (int(receptionUpdated)<<29)
+        | static_cast<int>(unsigned(reflexActive)<<31);
 }
 API bool portal_reception_stats_v1(Player* p,psflow::ReceptionStats* out) noexcept {
     if(!p || !out || !p->connection.reception)return false;
@@ -346,7 +349,7 @@ API int portal_tick_rect(Player* p,int x,int y,int width,int height,bool show){
 }
 API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
     try {
-        struct : engine::EnhancementSettings { int finalFpsOnly=0; } q;
+        struct : engine::EnhancementSettings { int nvidiaReflex=0, finalFpsOnly=0; } q;
         size_t i=0;
 #define FIELD(group,label,field,low,high,initial,step) \
         if(i>=count || !std::isfinite(values[i]) || values[i]<low || values[i]>high)return false; \
@@ -377,6 +380,12 @@ API bool portal_quality(Player* p,const float* values,size_t count) noexcept {
         const auto& first=q.nrLayers[0];
         q.nrPolicy=first.sizePolicy;q.model=first.model;q.residual=first.residual;q.nrTemporal=first.temporal;
         if(!p->engine.requestSettings(q))return false;
+        if(p->reflexRequested!=bool(q.nvidiaReflex)){
+            auto presentation=p->engine.snapshot().presentation;
+            presentation.nvidiaLowLatency=q.nvidiaReflex ? engine::NvidiaLowLatency::On : engine::NvidiaLowLatency::Off;
+            p->engine.requestPresentation(presentation);
+            p->reflexRequested=bool(q.nvidiaReflex);
+        }
         p->externalFg=externalCapture && requestedMultiplier>1;
         p->quality=q;return true;
     }catch(...){return false;}

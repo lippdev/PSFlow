@@ -19,7 +19,7 @@ fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
 fn fg_field_visible(path: &str, backend: u32) -> bool {
     let external = backend >= next_boost_fg::FIRST_EXTERNAL;
     match path {
-        "frameGenerationBackend" | "multiplier" => true,
+        "frameGenerationBackend" | "multiplier" | "nvidiaReflex" => true,
         "finalFpsOnly" | "nextBoostHud" | "nextBoostLowDelay" => external,
         "vfgQuality" | "vfgAutoRegulate" => backend == 4,
         "fgMotion" => !external && !matches!(backend, 4 | 6 | 7),
@@ -435,6 +435,7 @@ impl Portal {
         let field = self.fields[i].path;
         let wanted = self.values[i] as u32;
         let (name, actual) = match field {
+            "nvidiaReflex" => ("NVIDIA Reflex Low Latency", u32::from(self.reflex_active)),
             "nr" => ("DLSS 5", (status >> 4 & 1) as u32),
             "sr" => (tr("Super resolution"), (status >> 7 & 1) as u32),
             "srTarget" if status & 128 != 0 => {
@@ -998,6 +999,7 @@ impl Portal {
                     "frameGenerationBackend"
                         | "multiplier"
                         | "finalFpsOnly"
+                        | "nvidiaReflex"
                         | "nextBoostHud"
                         | "nextBoostLowDelay"
                 )
@@ -1288,6 +1290,7 @@ impl Portal {
                     | "videoHdr.enabled"
                     | "frameGenerationBackend"
                     | "finalFpsOnly"
+                    | "nvidiaReflex"
                     | "nextBoostHud"
                     | "nextBoostLowDelay" => true,
                     "srTarget" => self.setting_value("sr") != 0.,
@@ -1643,6 +1646,7 @@ impl Portal {
 
     fn field_hint(path: &str) -> &'static str {
         match path {
+            "nvidiaReflex" => tr("Reduces the player render queue on supported NVIDIA GPUs."),
             "srTarget" => tr("Resolution shown on screen after upscaling."),
             "videoSrQuality" => {
                 tr("DLSS sharpens the image. RTX and FSR offer lighter alternatives.")
@@ -3083,7 +3087,7 @@ mod tests {
     #[test]
     fn frame_generation_search_and_sections_show_only_applicable_controls() {
         let capture = crate::next_boost_fg::FIRST_EXTERNAL;
-        for path in ["frameGenerationBackend", "multiplier"] {
+        for path in ["frameGenerationBackend", "multiplier", "nvidiaReflex"] {
             assert!(fg_field_visible(path, 4) && fg_field_visible(path, capture));
         }
         for path in ["nextBoostHud", "nextBoostLowDelay", "finalFpsOnly"] {
