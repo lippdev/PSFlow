@@ -111,6 +111,9 @@ pub fn normalize(fields: &[Field], values: &mut [f32]) {
     }
     values[multiplier] = values[multiplier].min(fg_limit(backend) as f32);
     let aa_method = values[index("antiAlias.method")] as u32;
+    if aa_method != 1 {
+        values[index("antiAlias.temporal")] = 0.;
+    }
     let aa_quality = index("antiAlias.quality");
     values[aa_quality] = values[aa_quality].min(aa_quality_limit(aa_method) as f32);
 }

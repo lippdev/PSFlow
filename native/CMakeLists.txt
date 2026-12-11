@@ -10,7 +10,7 @@ if(NOT EXISTS "${VEYRA_SOURCE_DIR}/src/pipeline/VfgBackend.cpp")
   message(FATAL_ERROR "Prepare the pinned Veyra 2.2.2 corresponding source first")
 endif()
 find_package(Git REQUIRED)
-foreach(patch remote-vfg.patch remote-sr.patch)
+foreach(patch remote-vfg.patch remote-sr.patch native-aa.patch)
   execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${VEYRA_SOURCE_DIR}" apply --reverse --check
     "${CMAKE_CURRENT_SOURCE_DIR}/${patch}" RESULT_VARIABLE overlay_status)
   if(NOT overlay_status EQUAL 0)
