@@ -19,7 +19,7 @@ fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
 fn fg_field_visible(path: &str, backend: u32) -> bool {
     let external = backend >= next_boost_fg::FIRST_EXTERNAL;
     match path {
-        "frameGenerationBackend" | "multiplier" => true,
+        "frameGenerationBackend" | "multiplier" | "nvidiaReflex" | "amdAntiLag" => true,
         "finalFpsOnly" | "nextBoostHud" | "nextBoostLowDelay" => external,
         "vfgQuality" | "vfgAutoRegulate" => backend == 4,
         "fgMotion" => !external && !matches!(backend, 4 | 6 | 7),
@@ -117,6 +117,8 @@ fn brand_mark(side: f32) -> Img {
     .object_fit(ObjectFit::Contain)
 }
 
+const AA_METHODS: [&str; 5] = ["FXAA", "SMAA", "MLAA", "NVIDIA DLAA", "AMD FSR Native AA"];
+
 fn field_options(
     field: &quality::Field,
     quick: bool,
@@ -143,8 +145,12 @@ fn field_options(
             ],
         ),
         "nrRuntime" => (
-            "DLSS 5 DLL",
-            &["Optimized · RTX 20, 30 and 40", "Original package · RTX 50"],
+            "Noise reduction runtime",
+            &[
+                "Optimized · RTX 20, 30 and 40",
+                "Original package · RTX 50",
+                "Radeon · experimental (model required)",
+            ],
         ),
         "finalFpsOnly" => (
             if quick {
@@ -229,7 +235,7 @@ fn field_options(
             &["1080p · default", "Native", "480p", "720p", "900p", "1440p"],
         ),
         "lowLatency" => ("Processing order", &["After upscaling", "Before upscaling"]),
-        "antiAlias.method" => ("Method", &["FXAA", "SMAA", "MLAA", "DLAA"]),
+        "antiAlias.method" => ("Method", &AA_METHODS),
         "antiAlias.temporal" => ("Temporal accumulation", &["Disabled", "T2x", "4x"]),
         "nrLayerCount" => ("DLSS NR layers", &[]),
         "nrHoldStrength" => ("Stabilization", &[]),
@@ -435,6 +441,8 @@ impl Portal {
         let field = self.fields[i].path;
         let wanted = self.values[i] as u32;
         let (name, actual) = match field {
+            "nvidiaReflex" => ("NVIDIA Reflex Low Latency", u32::from(self.reflex_active)),
+            "amdAntiLag" => ("AMD Radeon Anti-Lag 2", u32::from(self.anti_lag_active)),
             "nr" => ("DLSS 5", (status >> 4 & 1) as u32),
             "sr" => (tr("Super resolution"), (status >> 7 & 1) as u32),
             "srTarget" if status & 128 != 0 => {
@@ -442,12 +450,18 @@ impl Portal {
             }
             "srTarget" => (tr("Super resolution target"), u32::MAX),
             "antiAlias.enabled" => (tr("Anti-aliasing"), (status >> 8 & 1) as u32),
-            "antiAlias.method" => (tr("Filter"), (status >> 9 & 3) as u32),
+            "antiAlias.method" if status & (1 << 8) == 0 => (tr("Filter"), u32::MAX),
+            "antiAlias.method" => (
+                tr("Filter"),
+                ((status >> 9 & 3) | (status >> 18 & 4)) as u32,
+            ),
             "multiplier"
                 if self.setting_value("frameGenerationBackend") as u32
                     >= next_boost_fg::FIRST_EXTERNAL =>
             {
-                if self.next_boost_fg.status.failed() {
+                if self.next_boost_fg.status.failed()
+                    || self.next_boost_fg.status == next_boost_fg::Status::CapturePaused
+                {
                     return self.next_boost_fg.status.label();
                 }
                 (
@@ -469,13 +483,16 @@ impl Portal {
             let value = match field {
                 "multiplier" if wanted > 1 => msg!("{wanted}× active", wanted = wanted),
                 "multiplier" => tr("off").into(),
-                "antiAlias.method" => ["FXAA", "SMAA", "MLAA", "DLAA"][wanted as usize].into(),
+                "antiAlias.method" => AA_METHODS[wanted as usize].into(),
                 "srTarget" => ["1440p", "4K", "8K", "5K", "6K", "7K"][wanted as usize].into(),
                 _ if wanted == 0 => tr("off").into(),
                 _ => tr("active").into(),
             };
             format!("{name} · {value}")
         } else if elapsed.as_secs() >= 5 {
+            if field == "amdAntiLag" && wanted == 1 && actual == 0 {
+                return tr("AMD Radeon Anti-Lag 2 is unavailable for this session.").into();
+            }
             if field == "multiplier" {
                 msg!(
                     "Frame Gen · engine reports {actual}×",
@@ -998,6 +1015,8 @@ impl Portal {
                     "frameGenerationBackend"
                         | "multiplier"
                         | "finalFpsOnly"
+                        | "nvidiaReflex"
+                        | "amdAntiLag"
                         | "nextBoostHud"
                         | "nextBoostLowDelay"
                 )
@@ -1288,6 +1307,8 @@ impl Portal {
                     | "videoHdr.enabled"
                     | "frameGenerationBackend"
                     | "finalFpsOnly"
+                    | "nvidiaReflex"
+                    | "amdAntiLag"
                     | "nextBoostHud"
                     | "nextBoostLowDelay" => true,
                     "srTarget" => self.setting_value("sr") != 0.,
@@ -1304,7 +1325,7 @@ impl Portal {
                 }
             }
         }) {
-            if !visible(field) {
+            if !visible(field) || !self.hardware.visible(field) {
                 continue;
             }
             let value = self.values[i];
@@ -1322,7 +1343,10 @@ impl Portal {
                 continue;
             }
             let external = backend >= next_boost_fg::FIRST_EXTERNAL;
-            if field.path == "frameGenerationBackend" {
+            if field.path == "frameGenerationBackend"
+                && self.hardware.first_fg(false).is_some()
+                && self.hardware.first_fg(true).is_some()
+            {
                 let choices = [tr("Internal"), tr("External · Next Boost")];
                 let selected = usize::from(external);
                 let mode_row = if quick {
@@ -1389,7 +1413,7 @@ impl Portal {
                             tr("Keeps the game interface visible. Changing this restarts capture."),
                         )
                     } else {
-                        (tr("Low-latency queue"), Self::field_hint(field.path))
+                        (tr("Low-latency queue"), self.field_hint(field.path))
                     };
                     body = body.child(Self::fg_row(title, detail).child(Self::switch(
                         i * 2 + 1,
@@ -1483,9 +1507,9 @@ impl Portal {
                             .when(field.path == "multiplier", |d| d.min_w(px(88.))),
                     )
             } else if group == "Frame Generation" {
-                Self::fg_row(label, Self::field_hint(field.path))
+                Self::fg_row(label, self.field_hint(field.path))
             } else {
-                Self::setting_row(label, Self::field_hint(field.path))
+                Self::setting_row(label, self.field_hint(field.path))
             };
             if toggle {
                 row = row.child(Self::switch(
@@ -1501,17 +1525,35 @@ impl Portal {
                 } else {
                     field.min
                 };
-                let selected = (value - min) as usize;
+                let mask = (self.hardware.choices(field.path) >> min as u32)
+                    & ((1u32 << options.len()) - 1);
+                let labels: Vec<String> = options
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| mask & (1 << j) != 0)
+                    .map(|(_, &label)| {
+                        if label == "FSR" {
+                            self.hardware.fsr_name()
+                        } else {
+                            tr(label).to_owned()
+                        }
+                    })
+                    .collect();
+                if labels.is_empty() {
+                    continue;
+                }
+                let offset = (value - min) as u32;
+                let selected = (mask & ((1u32 << offset.min(31)) - 1)).count_ones() as usize;
                 let spec = chrome::MenuSpec::Setting {
                     field: i,
                     first: min,
-                    count: options.len(),
+                    mask,
                 };
                 let trigger = Self::button_base(i * 2 + 1, Action::OpenMenu(spec), cx)
                     .child(
                         div()
                             .min_w_0()
-                            .child(tr(options.get(selected).copied().unwrap_or("Select"))),
+                            .child(labels.get(selected).cloned().unwrap_or_default()),
                     )
                     .min_w(px(if quick {
                         0.
@@ -1534,14 +1576,7 @@ impl Portal {
                     .when(!quick, |trigger| {
                         trigger.focus(|d| d.shadow(chrome::focus_ring()))
                     });
-                row = row.child(self.select_menu(
-                    trigger,
-                    spec,
-                    selected,
-                    options.iter().copied().map(tr),
-                    quick,
-                    cx,
-                ));
+                row = row.child(self.select_menu(trigger, spec, selected, labels, quick, cx));
                 body = body.child(row.relative());
                 continue;
             } else if field.step < 1. && !quick {
@@ -1641,9 +1676,13 @@ impl Portal {
             )
     }
 
-    fn field_hint(path: &str) -> &'static str {
+    fn field_hint(&self, path: &str) -> &'static str {
         match path {
+            "nvidiaReflex" => tr("Reduces the player render queue on supported NVIDIA GPUs."),
+            "amdAntiLag" => tr("Paces source frames on supported Radeon GPUs and drivers."),
             "srTarget" => tr("Resolution shown on screen after upscaling."),
+            "videoSrQuality" | "srMotion" if self.hardware.sr & 1 == 0 => "",
+            "antiAlias.method" if self.hardware.choices(path) & 24 != 24 => "",
             "videoSrQuality" => {
                 tr("DLSS sharpens the image. RTX and FSR offer lighter alternatives.")
             }
@@ -1654,9 +1693,9 @@ impl Portal {
                 tr("Reduces grain in bright areas while preserving edges and textures.")
             }
             "videoDenoise.chroma" => tr("Removes color blotches caused by video compression."),
-            "antiAlias.method" => {
-                tr("SMAA balances sharpness and performance. DLAA smooths edges.")
-            }
+            "antiAlias.method" => tr(
+                "DLAA and FSR Native AA smooth edges at the original resolution. Each requires its GPU runtime.",
+            ),
             "antiAlias.quality" => tr("How precisely the filter detects jagged edges."),
             "antiAlias.temporal" => tr("Combines previous frames to stabilize moving edges."),
             "lowLatency" => {
@@ -2016,7 +2055,7 @@ impl Portal {
     pub(super) fn filters_page(&self, split: bool, cx: &Context<Self>) -> Div {
         const UPSCALE: &[&str] = &["srTarget", "videoSrQuality", "srMotion"];
         let mut body = div().flex().flex_col()
-            .child(Self::flow_layout(
+            .when(self.hardware.sr != 0, |d| d.child(Self::flow_layout(
                 Self::flow_lead(tr("Super resolution"),
                     tr("Upscale the PS5 stream to 1440p or 4K using AI or fast filters. This improves sharpness without using more network bandwidth."),
                     Some(self.master("sr", cx))),
@@ -2025,7 +2064,7 @@ impl Portal {
                         .child(self.advanced(42_000, "upscale", tr("Advanced upscaling settings"),
                             || self.effect_fields("Super resolution", |f| f.path != "sr" && !UPSCALE.contains(&f.path), cx), cx)),
                     self.setting_value("sr") != 0.),
-                split, false))
+                split, false)))
             .child(Self::flow_layout(
                 Self::flow_lead(tr("Noise reduction"),
                     tr("Reduce grain and compression artifacts while preserving fine detail."),
@@ -2072,7 +2111,12 @@ impl Portal {
             .gap_5()
             .border_b_1()
             .border_color(rgb(BORDER));
-        for (i, &(label, _, _, _)) in tabs.iter().enumerate() {
+        for (i, &(label, _, key, _)) in tabs.iter().enumerate() {
+            if key == "videoHdr.enabled" && !self.hardware.has_hdr()
+                || key == "protection.enabled" && self.hardware.nr == 0
+            {
+                continue;
+            }
             strip = strip.child(Self::tab(
                 42_010 + i,
                 label,
@@ -2196,7 +2240,7 @@ impl Portal {
         let external = backend >= next_boost_fg::FIRST_EXTERNAL;
         let panel = panel_surface()
             .p_4()
-            .child(master)
+            .when(self.hardware.fg != 0, |d| d.child(master))
             .child(self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx))
             .when(backend == 4, |d| {
                 d.child(div().py_2().text_sm().text_color(rgb(MUTED)).child(tr(
@@ -2231,6 +2275,9 @@ impl Portal {
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let aa_method = self.setting_value("antiAlias.method") as u32;
         let matches = |f: &quality::Field| {
+            if !self.hardware.visible(f) {
+                return false;
+            }
             if page == Page::FrameGen && !fg_field_visible(f.path, backend) {
                 return false;
             }
@@ -2242,7 +2289,7 @@ impl Portal {
                 || (f.path == "nextBoostLowDelay" && tr("low-latency queue").contains(&query))
                 || f.path.to_lowercase().contains(&query)
                 || tr(f.group).to_lowercase().contains(&query)
-                || Self::field_hint(f.path).to_lowercase().contains(&query)
+                || self.field_hint(f.path).to_lowercase().contains(&query)
         };
         let mut result = div().flex().flex_col().gap_3();
         let mut found = std::collections::BTreeSet::new();
@@ -2398,6 +2445,9 @@ impl Portal {
         .into_iter()
         .enumerate()
         {
+            if dest == Page::Dlss && self.hardware.nr == 0 {
+                continue;
+            }
             nested = nested.child(
                 self.nav_item(40_010 + i, label, dest, current, glyph, cx)
                     .when_some(badge, |d, badge| {
@@ -2849,6 +2899,11 @@ impl Portal {
         .fold(
             div().flex().flex_col(),
             |body, (i, (label, detail, key, dest))| {
+                if dest == Page::Dlss && self.hardware.nr == 0
+                    || key == "multiplier" && self.hardware.fg == 0
+                {
+                    return body;
+                }
                 body.child(
                     Self::setting_row(label, detail).child(
                         div()
@@ -2975,8 +3030,14 @@ impl Portal {
         );
         let reset = Self::setting_row(
             tr("Reset all video settings"),
-            tr("Restore filters, DLSS 5, frame generation and the bandwidth limit. Your presets and pairing are kept."),
-        ).child(Self::button(36_012, tr("Reset all"), Action::AskReset(ResetScope::All), cx));
+            tr("Restore video effects and the bandwidth limit. Your presets and pairing are kept."),
+        )
+        .child(Self::button(
+            36_012,
+            tr("Reset all"),
+            Action::AskReset(ResetScope::All),
+            cx,
+        ));
         let about = Self::setting_row(
             tr("Application"),
             tr("Version and information about PSFlow Desktop."),
@@ -3083,7 +3144,12 @@ mod tests {
     #[test]
     fn frame_generation_search_and_sections_show_only_applicable_controls() {
         let capture = crate::next_boost_fg::FIRST_EXTERNAL;
-        for path in ["frameGenerationBackend", "multiplier"] {
+        for path in [
+            "frameGenerationBackend",
+            "multiplier",
+            "nvidiaReflex",
+            "amdAntiLag",
+        ] {
             assert!(fg_field_visible(path, 4) && fg_field_visible(path, capture));
         }
         for path in ["nextBoostHud", "nextBoostLowDelay", "finalFpsOnly"] {

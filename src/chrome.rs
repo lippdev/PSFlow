@@ -120,14 +120,8 @@ impl Session {
 pub(super) enum MenuSpec {
     Bitrate,
     Language,
-    Mode {
-        field: usize,
-    },
-    Setting {
-        field: usize,
-        first: f32,
-        count: usize,
-    },
+    Mode { field: usize },
+    Setting { field: usize, first: f32, mask: u32 },
 }
 
 impl MenuSpec {
@@ -136,7 +130,7 @@ impl MenuSpec {
             Self::Bitrate => super::BITRATES.len(),
             Self::Language => super::i18n::LANGUAGES.len(),
             Self::Mode { .. } => 2,
-            Self::Setting { count, .. } => count,
+            Self::Setting { mask, .. } => mask.count_ones() as usize,
         }
     }
 }

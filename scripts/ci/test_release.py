@@ -17,7 +17,8 @@ class ReleaseAssets(unittest.TestCase):
         self.assertEqual(publication_flags("0.1.0-beta.4"), ["--prerelease=false", "--latest"])
         self.assertEqual(publication_flags("0.1.0-beta.6"), ["--prerelease=false", "--latest"])
         self.assertEqual(publication_flags("0.1.0-beta.5"), ["--prerelease=false", "--latest"])
-        self.assertEqual(publication_flags("0.1.0-beta.7"), ["--prerelease"])
+        self.assertEqual(publication_flags("0.1.0-beta.7"), ["--prerelease=false", "--latest"])
+        self.assertEqual(publication_flags("0.1.0-beta.8"), ["--prerelease"])
         self.assertEqual(publication_flags("0.1.0+build-12"), ["--prerelease=false"])
 
     def test_resuming_a_beta3_draft_sets_visibility_when_the_assets_are_published(self):

@@ -46,7 +46,7 @@ fn capture_options(reviewed: bool, hud_installed: bool, options: Options) -> Str
     let mut result = format!("queue={queue}\n");
     if reviewed {
         result.push_str(&format!(
-            "link=0\nhud_ai={}\n",
+            "link=0\nmulti_display=1\nhud_ai={}\n",
             u8::from(hud_installed && options.hud)
         ));
         if options.share_gpu {
@@ -99,6 +99,17 @@ enum Hud {
 
 fn diagnostic(line: &str) -> Option<&str> {
     let (_, message) = line.split_once("  ")?;
+    if message.starts_with("[window] another program is in front")
+        || message.starts_with("[window] the window is minimised")
+        || message.starts_with("[window] something covers the window")
+    {
+        return Some("capture paused");
+    }
+    if message.starts_with("[window] the game is in front again")
+        || message.starts_with("[window] the window is back - output shown")
+    {
+        return Some("capture resumed");
+    }
     (message.starts_with("[hud] SMHUD:")
         || message.starts_with("[hud] SMHUD is not available")
         || message.starts_with("[hud] SMHUD off")
@@ -153,6 +164,7 @@ pub enum Status {
     Idle,
     Starting,
     WaitingForFrames,
+    CapturePaused,
     Rates {
         source: u32,
         output: u32,
@@ -176,6 +188,9 @@ impl Status {
             Self::Idle => String::new(),
             Self::Starting => tr("Starting Next Boost…").into(),
             Self::WaitingForFrames => tr("Next Boost · waiting for frames").into(),
+            Self::CapturePaused => {
+                tr("Next Boost paused. Return to the video window to resume.").into()
+            }
             Self::Rates { source, output } => format!("Next Boost · {source} → {output} FPS"),
             Self::Unavailable(key) => tr(key).into(),
             Self::StartError(error) => msg!("Could not start Next Boost: {e}", e = error),
@@ -260,6 +275,18 @@ impl NextBoostFg {
     }
 
     fn accept_diagnostic(&mut self, message: &str) {
+        if !self.status.failed() {
+            match message {
+                "capture paused" => {
+                    self.final_fps = None;
+                    self.status = Status::CapturePaused;
+                }
+                "capture resumed" if self.status == Status::CapturePaused => {
+                    self.status = Status::WaitingForFrames;
+                }
+                _ => {}
+            }
+        }
         if self.hud != Hud::Off && self.hud != Hud::Unavailable {
             if message.starts_with("[hud] SMHUD is not available")
                 || message.starts_with("[hud] SMHUD off")
@@ -332,8 +359,7 @@ impl NextBoostFg {
             (true, true) => Applied::Waiting,
             (true, false) => Applied::Unavailable,
         };
-        let hud_enabled = matches!(hud, Hud::Waiting(_));
-        let verbose = hud_enabled || low_delay == Applied::Waiting;
+        let verbose = reviewed;
         let capture = capture_options(reviewed, hud_installed, self.options);
         let cfg = root.join(format!("next-boost-fg-{}.cfg", std::process::id()));
         write_capture_config(&cfg, hwnd, multiplier, code, &capture)
@@ -341,8 +367,10 @@ impl NextBoostFg {
         self.config_file = Some(cfg.clone());
         let mut command = Command::new(&exe);
         if verbose {
+            command.arg("--verbose");
+        }
+        if matches!(hud, Hud::Waiting(_)) || low_delay == Applied::Waiting {
             command
-                .arg("--verbose")
                 .env_remove("SM_HUD_NOSHOW")
                 .env_remove("SM_HUD_SHOW");
         }
@@ -387,7 +415,7 @@ impl NextBoostFg {
             "next-boost generator={name} pid={} reviewedEngine={} hudRequested={} queueRequested={}",
             child.id(),
             reviewed,
-            hud_enabled,
+            matches!(hud, Hud::Waiting(_)),
             if self.low_delay == Applied::Waiting {
                 0
             } else {
@@ -467,6 +495,7 @@ impl NextBoostFg {
                             };
                             self.status = match (base.parse::<u32>(), out.parse::<u32>()) {
                                 (Ok(source), Ok(output)) => Status::Rates { source, output },
+                                _ if self.status == Status::CapturePaused => Status::CapturePaused,
                                 _ => Status::WaitingForFrames,
                             };
                         }
@@ -582,6 +611,37 @@ impl Drop for NextBoostFg {
 mod tests {
     use super::*;
     #[test]
+    fn hidden_output_clears_rates_and_resume_waits_for_new_frames() {
+        let mut fg = NextBoostFg::default();
+        fg.status = Status::Rates {
+            source: 60,
+            output: 120,
+        };
+        fg.final_fps = Some(120);
+        fg.accept_diagnostic(
+            diagnostic("12:00  [window] another program is in front (some window) - output hidden")
+                .unwrap(),
+        );
+        assert_eq!(fg.status, Status::CapturePaused);
+        assert_eq!(fg.final_fps, None);
+        fg.accept_diagnostic(
+            diagnostic("12:01  [window] the game is in front again - frames are made again")
+                .unwrap(),
+        );
+        assert_eq!(fg.status, Status::WaitingForFrames);
+    }
+
+    #[test]
+    fn reviewed_engine_keeps_visible_video_running_on_another_monitor() {
+        assert!(
+            capture_options(true, false, Options::default())
+                .lines()
+                .any(|v| v == "multi_display=1")
+        );
+        assert!(!capture_options(false, false, Options::default()).contains("multi_display"));
+    }
+
+    #[test]
     fn external_generators_use_next_boost_protocol_ids() {
         assert_eq!(generator(8), None);
         assert_eq!(generator(9), Some((2, "Next Boost FG")));
@@ -690,15 +750,15 @@ mod tests {
         assert_eq!(capture_options(false, true, on), "queue=1\n");
         assert_eq!(
             capture_options(true, false, on),
-            "queue=0\nlink=0\nhud_ai=0\n"
+            "queue=0\nlink=0\nmulti_display=1\nhud_ai=0\n"
         );
         assert_eq!(
             capture_options(true, true, on),
-            "queue=0\nlink=0\nhud_ai=1\n"
+            "queue=0\nlink=0\nmulti_display=1\nhud_ai=1\n"
         );
         assert_eq!(
             capture_options(true, true, Options::default()),
-            "queue=1\nlink=0\nhud_ai=0\n"
+            "queue=1\nlink=0\nmulti_display=1\nhud_ai=0\n"
         );
     }
 
@@ -729,7 +789,7 @@ mod tests {
             assert_eq!(
                 capture,
                 format!(
-                    "queue={}\nlink=0\nhud_ai={}\n",
+                    "queue={}\nlink=0\nmulti_display=1\nhud_ai={}\n",
                     u8::from(!options.low_delay),
                     u8::from(options.hud)
                 )

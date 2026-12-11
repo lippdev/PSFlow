@@ -11,6 +11,8 @@ PSFlow derives from Veyra-NRVideo by Likely7 and contributors. Its immediate bas
 
 ## Reproduce a Windows build
 
+The player integrates AMD Radeon Anti-Lag 2 through AMD's MIT-licensed Direct3D 12 SDK header at commit `390aa4a8c8655d0ae6e90079db2c85e103a96da3`. The Windows package includes the upstream copyright and license under `licenses/AMD-Anti-Lag-2.txt`. [AMD SDK source](https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK/blob/390aa4a8c8655d0ae6e90079db2c85e103a96da3/ffx_antilag2_dx12.h)
+
 The README in the installation folder points to its exact PSFlow commit. At that revision, the Windows build script pins vcpkg, the SDKs and libdovi. Engine preparation verifies the source archives and applies local patches. To retrieve the Rust dependencies for that revision, run `cargo vendor --locked`. [Windows build](../scripts/ci/windows-native.py) · [Engine preparation](../native/prepare-engine.ps1) · [Cargo lockfile](../Cargo.lock)
 
 Veyra publishes the engine, patched FFmpeg, Remote Play and Dolby Vision source archives. The two SDL controller files come from the 2.2.1 archives. Inside the engine, `scripts/remoteplay/dependency-lock.json` identifies the Chiaki revision and Remote Play dependency sources. [Veyra 2.2.2 source archives](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.2-sources) · [Veyra 2.2.1 source archives](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.1-sources)
