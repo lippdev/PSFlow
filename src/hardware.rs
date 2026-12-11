@@ -167,6 +167,26 @@ mod tests {
     }
 
     #[test]
+    fn saved_dlaa_survives_normalization_only_with_dlss_support() {
+        let fields = quality::schema();
+        let method = fields
+            .iter()
+            .position(|f| f.path == "antiAlias.method")
+            .unwrap();
+        for fsr_aa in [0, 1] {
+            for (dlss, expected) in [(0, 0.), (1, 3.)] {
+                let mut caps = fixture();
+                caps.sr |= dlss;
+                caps.fsr_aa = fsr_aa;
+                let mut values: Vec<_> = fields.iter().map(|f| f.initial).collect();
+                values[method] = 3.;
+                caps.normalize(&fields, &mut values);
+                assert_eq!(values[method], expected);
+            }
+        }
+    }
+
+    #[test]
     fn rtx_can_offer_fsr_alongside_native_features() {
         let mut caps = fixture();
         caps.sr |= 1;
