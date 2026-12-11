@@ -143,8 +143,12 @@ fn field_options(
             ],
         ),
         "nrRuntime" => (
-            "DLSS 5 DLL",
-            &["Optimized · RTX 20, 30 and 40", "Original package · RTX 50"],
+            "Noise reduction runtime",
+            &[
+                "Optimized · RTX 20, 30 and 40",
+                "Original package · RTX 50",
+                "Radeon · experimental (model required)",
+            ],
         ),
         "finalFpsOnly" => (
             if quick {
