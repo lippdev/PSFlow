@@ -2,6 +2,7 @@
 /dist/
 /prototypes/
 /native/*
+!/native/player_capabilities.cpp
 !/native/amd-antilag2/
 !/native/amd-anti-lag.patch
 !/native/CMakeLists.txt

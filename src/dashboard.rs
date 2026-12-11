@@ -1323,7 +1323,7 @@ impl Portal {
                 }
             }
         }) {
-            if !visible(field) {
+            if !visible(field) || !self.hardware.visible(field) {
                 continue;
             }
             let value = self.values[i];
@@ -1341,7 +1341,10 @@ impl Portal {
                 continue;
             }
             let external = backend >= next_boost_fg::FIRST_EXTERNAL;
-            if field.path == "frameGenerationBackend" {
+            if field.path == "frameGenerationBackend"
+                && self.hardware.first_fg(false).is_some()
+                && self.hardware.first_fg(true).is_some()
+            {
                 let choices = [tr("Internal"), tr("External · Next Boost")];
                 let selected = usize::from(external);
                 let mode_row = if quick {
@@ -1408,7 +1411,7 @@ impl Portal {
                             tr("Keeps the game interface visible. Changing this restarts capture."),
                         )
                     } else {
-                        (tr("Low-latency queue"), Self::field_hint(field.path))
+                        (tr("Low-latency queue"), self.field_hint(field.path))
                     };
                     body = body.child(Self::fg_row(title, detail).child(Self::switch(
                         i * 2 + 1,
@@ -1502,9 +1505,9 @@ impl Portal {
                             .when(field.path == "multiplier", |d| d.min_w(px(88.))),
                     )
             } else if group == "Frame Generation" {
-                Self::fg_row(label, Self::field_hint(field.path))
+                Self::fg_row(label, self.field_hint(field.path))
             } else {
-                Self::setting_row(label, Self::field_hint(field.path))
+                Self::setting_row(label, self.field_hint(field.path))
             };
             if toggle {
                 row = row.child(Self::switch(
@@ -1520,17 +1523,35 @@ impl Portal {
                 } else {
                     field.min
                 };
-                let selected = (value - min) as usize;
+                let mask = (self.hardware.choices(field.path) >> min as u32)
+                    & ((1u32 << options.len()) - 1);
+                let labels: Vec<String> = options
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| mask & (1 << j) != 0)
+                    .map(|(_, &label)| {
+                        if label == "FSR" {
+                            self.hardware.fsr_name()
+                        } else {
+                            tr(label).to_owned()
+                        }
+                    })
+                    .collect();
+                if labels.is_empty() {
+                    continue;
+                }
+                let offset = (value - min) as u32;
+                let selected = (mask & ((1u32 << offset.min(31)) - 1)).count_ones() as usize;
                 let spec = chrome::MenuSpec::Setting {
                     field: i,
                     first: min,
-                    count: options.len(),
+                    mask,
                 };
                 let trigger = Self::button_base(i * 2 + 1, Action::OpenMenu(spec), cx)
                     .child(
                         div()
                             .min_w_0()
-                            .child(tr(options.get(selected).copied().unwrap_or("Select"))),
+                            .child(labels.get(selected).cloned().unwrap_or_default()),
                     )
                     .min_w(px(if quick {
                         0.
@@ -1553,14 +1574,7 @@ impl Portal {
                     .when(!quick, |trigger| {
                         trigger.focus(|d| d.shadow(chrome::focus_ring()))
                     });
-                row = row.child(self.select_menu(
-                    trigger,
-                    spec,
-                    selected,
-                    options.iter().copied().map(tr),
-                    quick,
-                    cx,
-                ));
+                row = row.child(self.select_menu(trigger, spec, selected, labels, quick, cx));
                 body = body.child(row.relative());
                 continue;
             } else if field.step < 1. && !quick {
@@ -1660,11 +1674,13 @@ impl Portal {
             )
     }
 
-    fn field_hint(path: &str) -> &'static str {
+    fn field_hint(&self, path: &str) -> &'static str {
         match path {
             "nvidiaReflex" => tr("Reduces the player render queue on supported NVIDIA GPUs."),
             "amdAntiLag" => tr("Paces source frames on supported Radeon GPUs and drivers."),
             "srTarget" => tr("Resolution shown on screen after upscaling."),
+            "videoSrQuality" | "srMotion" if self.hardware.sr & 1 == 0 => "",
+            "antiAlias.method" if self.hardware.choices(path) & 24 != 24 => "",
             "videoSrQuality" => {
                 tr("DLSS sharpens the image. RTX and FSR offer lighter alternatives.")
             }
@@ -2037,7 +2053,7 @@ impl Portal {
     pub(super) fn filters_page(&self, split: bool, cx: &Context<Self>) -> Div {
         const UPSCALE: &[&str] = &["srTarget", "videoSrQuality", "srMotion"];
         let mut body = div().flex().flex_col()
-            .child(Self::flow_layout(
+            .when(self.hardware.sr != 0, |d| d.child(Self::flow_layout(
                 Self::flow_lead(tr("Super resolution"),
                     tr("Upscale the PS5 stream to 1440p or 4K using AI or fast filters. This improves sharpness without using more network bandwidth."),
                     Some(self.master("sr", cx))),
@@ -2046,7 +2062,7 @@ impl Portal {
                         .child(self.advanced(42_000, "upscale", tr("Advanced upscaling settings"),
                             || self.effect_fields("Super resolution", |f| f.path != "sr" && !UPSCALE.contains(&f.path), cx), cx)),
                     self.setting_value("sr") != 0.),
-                split, false))
+                split, false)))
             .child(Self::flow_layout(
                 Self::flow_lead(tr("Noise reduction"),
                     tr("Reduce grain and compression artifacts while preserving fine detail."),
@@ -2093,7 +2109,12 @@ impl Portal {
             .gap_5()
             .border_b_1()
             .border_color(rgb(BORDER));
-        for (i, &(label, _, _, _)) in tabs.iter().enumerate() {
+        for (i, &(label, _, key, _)) in tabs.iter().enumerate() {
+            if key == "videoHdr.enabled" && !self.hardware.has_hdr()
+                || key == "protection.enabled" && self.hardware.nr == 0
+            {
+                continue;
+            }
             strip = strip.child(Self::tab(
                 42_010 + i,
                 label,
@@ -2217,7 +2238,7 @@ impl Portal {
         let external = backend >= next_boost_fg::FIRST_EXTERNAL;
         let panel = panel_surface()
             .p_4()
-            .child(master)
+            .when(self.hardware.fg != 0, |d| d.child(master))
             .child(self.effect_fields("Frame Generation", |f| PRIMARY.contains(&f.path), cx))
             .when(backend == 4, |d| {
                 d.child(div().py_2().text_sm().text_color(rgb(MUTED)).child(tr(
@@ -2252,6 +2273,9 @@ impl Portal {
         let backend = self.setting_value("frameGenerationBackend") as u32;
         let aa_method = self.setting_value("antiAlias.method") as u32;
         let matches = |f: &quality::Field| {
+            if !self.hardware.visible(f) {
+                return false;
+            }
             if page == Page::FrameGen && !fg_field_visible(f.path, backend) {
                 return false;
             }
@@ -2263,7 +2287,7 @@ impl Portal {
                 || (f.path == "nextBoostLowDelay" && tr("low-latency queue").contains(&query))
                 || f.path.to_lowercase().contains(&query)
                 || tr(f.group).to_lowercase().contains(&query)
-                || Self::field_hint(f.path).to_lowercase().contains(&query)
+                || self.field_hint(f.path).to_lowercase().contains(&query)
         };
         let mut result = div().flex().flex_col().gap_3();
         let mut found = std::collections::BTreeSet::new();
@@ -2419,6 +2443,9 @@ impl Portal {
         .into_iter()
         .enumerate()
         {
+            if dest == Page::Dlss && self.hardware.nr == 0 {
+                continue;
+            }
             nested = nested.child(
                 self.nav_item(40_010 + i, label, dest, current, glyph, cx)
                     .when_some(badge, |d, badge| {
@@ -2870,6 +2897,11 @@ impl Portal {
         .fold(
             div().flex().flex_col(),
             |body, (i, (label, detail, key, dest))| {
+                if dest == Page::Dlss && self.hardware.nr == 0
+                    || key == "multiplier" && self.hardware.fg == 0
+                {
+                    return body;
+                }
                 body.child(
                     Self::setting_row(label, detail).child(
                         div()
@@ -2996,8 +3028,14 @@ impl Portal {
         );
         let reset = Self::setting_row(
             tr("Reset all video settings"),
-            tr("Restore filters, DLSS 5, frame generation and the bandwidth limit. Your presets and pairing are kept."),
-        ).child(Self::button(36_012, tr("Reset all"), Action::AskReset(ResetScope::All), cx));
+            tr("Restore video effects and the bandwidth limit. Your presets and pairing are kept."),
+        )
+        .child(Self::button(
+            36_012,
+            tr("Reset all"),
+            Action::AskReset(ResetScope::All),
+            cx,
+        ));
         let about = Self::setting_row(
             tr("Application"),
             tr("Version and information about PSFlow Desktop."),

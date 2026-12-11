@@ -46,7 +46,7 @@ The Windows installer includes the player, Remote Play bridge, media libraries a
 | Feature | Where to find it |
 |---|---|
 | Super resolution and anti-aliasing | **Filters & Upscaling** or **Quick settings**. The original stream keeps playing while a supported session prepares super resolution. Select **AMD FSR Native AA** or **NVIDIA DLAA** for anti-aliasing at the original frame size. Each requires its GPU runtime. |
-| Neural noise reduction | Under **DLSS 5**, choose the optimized runtime for RTX 20/30/40 or the original runtime for RTX 50. The experimental Radeon path needs a separate AMD model bundle. [AMD runtime setup](docs/amd-runtimes.md) |
+| Neural noise reduction | Under **DLSS 5**, choose the optimized runtime for RTX 20/30/40 or the original runtime for RTX 50. The DLSS 5 page is hidden on Radeon pending a compatible model. [AMD runtime setup](docs/amd-runtimes.md) |
 | Internal NVIDIA VFG | **Frame Generation → Internal**. Optional HUD protection preserves detected interface elements in generated frames. [VFG setup and verification](docs/frame-gen-vfg.md) |
 | Next Boost capture | The Windows installer includes the engine. Under **Frame Generation → External · Next Boost**, choose 2×–6×, HUD protection, a low-latency queue or final FPS. Pinning the sidebar preserves capture dimensions. [Next Boost setup and measurements](docs/frame-gen-next-boost.md) |
 

@@ -4,6 +4,8 @@
   "decimal": ",",
   "group": ".",
   "messages": {
+    "Restore video effects and the bandwidth limit. Your presets and pairing are kept.": "Restaura os efeitos de vídeo e o limite de banda. Suas predefinições e o vínculo são preservados.",
+    "This resets video effects and the bandwidth limit. Your presets and PS5 profile are kept.": "Os efeitos de vídeo e o limite de banda serão restaurados. Suas predefinições e o perfil do PS5 são preservados.",
     "AMD Radeon Anti-Lag 2 is unavailable for this session.": "AMD Radeon Anti-Lag 2 indisponível nesta sessão.",
     "AMD Radeon Anti-Lag 2": "AMD Radeon Anti-Lag 2",
     "Paces source frames on supported Radeon GPUs and drivers.": "Regula o ritmo dos quadros de origem em GPUs Radeon com driver compatível.",

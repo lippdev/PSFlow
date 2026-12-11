@@ -4,6 +4,7 @@ mod chrome;
 mod connection_wave;
 mod discovery;
 mod distribution;
+mod hardware;
 mod i18n;
 mod next_boost_fg;
 mod pairing;
@@ -207,6 +208,7 @@ struct Portal {
     quality_query: String,
     pair_step: PairStep,
     pair_help_open: bool,
+    hardware: hardware::Hardware,
     fields: Vec<quality::Field>,
     next_boost_option_indices: [usize; 7],
     values: Vec<f32>,
@@ -287,6 +289,7 @@ impl Portal {
                     .as_ptr(),
             )
         });
+        let hardware = hardware::Hardware::detect();
         if media.0.is_null() {
             notice = tr("The video surface is unavailable.").into()
         } else {
@@ -300,9 +303,10 @@ impl Portal {
                     }
                 }
             }
-            quality::normalize(&fields, &mut values);
+            hardware.normalize(&fields, &mut values);
             if !submit_quality(media.0, &values) {
                 values = fields.iter().map(|f| f.initial).collect();
+                hardware.normalize(&fields, &mut values);
                 if !submit_quality(media.0, &values) {
                     notice = tr("The engine rejected the initial settings.").into();
                 }
@@ -649,11 +653,12 @@ impl Portal {
             chrome_page: None,
             session_chrome: chrome::Session::Idle,
             expanded_effects: Default::default(),
-            filter_tab: 0,
+            filter_tab: usize::from(!hardware.has_hdr()),
             nr_layer: 0,
             quality_query: String::new(),
             pair_step: PairStep::Search,
             pair_help_open: false,
+            hardware,
             fields,
             next_boost_option_indices,
             values,
@@ -1017,6 +1022,9 @@ impl Portal {
                 }
             }
             Action::Page(page) => {
+                if page == Page::Dlss && self.hardware.nr == 0 {
+                    return;
+                }
                 let was_dialog = self.page.is_dialog();
                 if self.page == Page::Stream && page != Page::Stream && w.is_fullscreen() {
                     w.toggle_fullscreen();
@@ -1244,7 +1252,7 @@ impl Portal {
         let f = &self.fields[i];
         let old = self.values.clone();
         self.values[i] = ((old[i] + d * f.step).clamp(f.min, f.max) * 10000.).round() / 10000.;
-        quality::normalize(&self.fields, &mut self.values);
+        self.hardware.normalize(&self.fields, &mut self.values);
         session_event(&format!(
             "request={} previous={} requested={}",
             f.path, old[i], self.values[i]
@@ -1304,7 +1312,8 @@ impl Portal {
                 tr("The video engine is unavailable. Your settings are unchanged.").into();
             return;
         }
-        let next = scope.defaults(&self.fields, &self.values);
+        let mut next = scope.defaults(&self.fields, &self.values);
+        self.hardware.normalize(&self.fields, &mut next);
         let data = preferences::quality_json(
             &self.quality_file,
             self.fields
@@ -1457,11 +1466,10 @@ impl Portal {
                 chrome::MenuSpec::Mode { field } => {
                     usize::from(self.values[field] as u32 >= next_boost_fg::FIRST_EXTERNAL)
                 }
-                chrome::MenuSpec::Setting {
-                    field,
-                    first,
-                    count,
-                } => ((self.values[field] - first) as usize).min(count - 1),
+                chrome::MenuSpec::Setting { field, first, mask } => {
+                    (mask & ((1u32 << ((self.values[field] - first) as u32).min(31)) - 1))
+                        .count_ones() as usize
+                }
             };
             let scroll = ScrollHandle::new();
             scroll.scroll_to_item(cursor + usize::from(spec == chrome::MenuSpec::Bitrate));
@@ -1519,15 +1527,19 @@ impl Portal {
                 let external = value as u32 >= next_boost_fg::FIRST_EXTERNAL;
                 let target = if usize::from(external) == option {
                     value
-                } else if option == 0 {
-                    4.
                 } else {
-                    next_boost_fg::FIRST_EXTERNAL as f32
+                    self.hardware
+                        .first_fg(option != 0)
+                        .map_or(value, |v| v as f32)
                 };
                 Action::ChooseSetting(field, target)
             }
-            chrome::MenuSpec::Setting { field, first, .. } => {
-                Action::ChooseSetting(field, first + option as f32)
+            chrome::MenuSpec::Setting { field, first, mask } => {
+                let index = (0..32)
+                    .filter(|i| mask & (1 << i) != 0)
+                    .nth(option)
+                    .expect("visible menu option");
+                Action::ChooseSetting(field, first + index as f32)
             }
         }
     }
@@ -1848,7 +1860,7 @@ impl Portal {
                 Confirmation::Reset(ResetScope::All) => (
                     tr("Reset all video settings?"),
                     tr(
-                        "This resets filters, DLSS 5, frame generation and the bandwidth limit. Your presets and PS5 profile are kept.",
+                        "This resets video effects and the bandwidth limit. Your presets and PS5 profile are kept.",
                     ),
                     tr("Reset all"),
                 ),

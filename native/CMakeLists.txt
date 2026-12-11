@@ -35,7 +35,7 @@ if(NOT TARGET veyra_engine OR NOT TARGET SDL3::SDL3-static)
 endif()
 
 target_include_directories(veyra_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-add_library(portal_media SHARED ../media.cpp "${VEYRA_SOURCE_DIR}/src/remoteplay/ControllerInput.cpp")
+add_library(portal_media SHARED ../media.cpp player_capabilities.cpp "${VEYRA_SOURCE_DIR}/src/remoteplay/ControllerInput.cpp")
 set_property(TARGET portal_media PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_compile_features(portal_media PRIVATE cxx_std_20)
 target_compile_options(portal_media PRIVATE /utf-8)
