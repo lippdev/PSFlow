@@ -459,7 +459,9 @@ impl Portal {
                 if self.setting_value("frameGenerationBackend") as u32
                     >= next_boost_fg::FIRST_EXTERNAL =>
             {
-                if self.next_boost_fg.status.failed() {
+                if self.next_boost_fg.status.failed()
+                    || self.next_boost_fg.status == next_boost_fg::Status::CapturePaused
+                {
                     return self.next_boost_fg.status.label();
                 }
                 (
