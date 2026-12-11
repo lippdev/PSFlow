@@ -117,6 +117,8 @@ fn brand_mark(side: f32) -> Img {
     .object_fit(ObjectFit::Contain)
 }
 
+const AA_METHODS: [&str; 5] = ["FXAA", "SMAA", "MLAA", "NVIDIA DLAA", "AMD FSR Native AA"];
+
 fn field_options(
     field: &quality::Field,
     quick: bool,
@@ -233,7 +235,7 @@ fn field_options(
             &["1080p · default", "Native", "480p", "720p", "900p", "1440p"],
         ),
         "lowLatency" => ("Processing order", &["After upscaling", "Before upscaling"]),
-        "antiAlias.method" => ("Method", &["FXAA", "SMAA", "MLAA", "DLAA"]),
+        "antiAlias.method" => ("Method", &AA_METHODS),
         "antiAlias.temporal" => ("Temporal accumulation", &["Disabled", "T2x", "4x"]),
         "nrLayerCount" => ("DLSS NR layers", &[]),
         "nrHoldStrength" => ("Stabilization", &[]),
@@ -448,7 +450,11 @@ impl Portal {
             }
             "srTarget" => (tr("Super resolution target"), u32::MAX),
             "antiAlias.enabled" => (tr("Anti-aliasing"), (status >> 8 & 1) as u32),
-            "antiAlias.method" => (tr("Filter"), (status >> 9 & 3) as u32),
+            "antiAlias.method" if status & (1 << 8) == 0 => (tr("Filter"), u32::MAX),
+            "antiAlias.method" => (
+                tr("Filter"),
+                ((status >> 9 & 3) | (status >> 18 & 4)) as u32,
+            ),
             "multiplier"
                 if self.setting_value("frameGenerationBackend") as u32
                     >= next_boost_fg::FIRST_EXTERNAL =>
@@ -475,7 +481,7 @@ impl Portal {
             let value = match field {
                 "multiplier" if wanted > 1 => msg!("{wanted}× active", wanted = wanted),
                 "multiplier" => tr("off").into(),
-                "antiAlias.method" => ["FXAA", "SMAA", "MLAA", "DLAA"][wanted as usize].into(),
+                "antiAlias.method" => AA_METHODS[wanted as usize].into(),
                 "srTarget" => ["1440p", "4K", "8K", "5K", "6K", "7K"][wanted as usize].into(),
                 _ if wanted == 0 => tr("off").into(),
                 _ => tr("active").into(),
@@ -1669,9 +1675,9 @@ impl Portal {
                 tr("Reduces grain in bright areas while preserving edges and textures.")
             }
             "videoDenoise.chroma" => tr("Removes color blotches caused by video compression."),
-            "antiAlias.method" => {
-                tr("SMAA balances sharpness and performance. DLAA smooths edges.")
-            }
+            "antiAlias.method" => tr(
+                "DLAA and FSR Native AA smooth edges at the original resolution. Each requires its GPU runtime.",
+            ),
             "antiAlias.quality" => tr("How precisely the filter detects jagged edges."),
             "antiAlias.temporal" => tr("Combines previous frames to stabilize moving edges."),
             "lowLatency" => {

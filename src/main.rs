@@ -458,7 +458,7 @@ impl Portal {
                                 p.connection_unstable = connection_unstable;
                                 cx.notify();
                             }
-                            let effects = (state & 0x0fff_ff00) >> 8;
+                            let effects = ((state & 0x0fff_ff00) >> 8) | ((state >> 30 & 1) << 20);
                             let reception_updated = state & (1 << 29) != 0;
                             p.anti_lag_active = state & 0x80 != 0;
                             let state = state & 0x7f;

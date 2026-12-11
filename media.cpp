@@ -334,7 +334,7 @@ static int tickPresentation(Player* p,int sidebar,bool show,const VideoViewport*
     const int effects = (int(state.applied.multiplier) << 8)
         | (int(state.nrActive) << 12) | (int(state.applying || state.nrPreparing) << 13)
         | (int(!state.backendWarning.empty()) << 14) | (int(state.srActive)<<15)
-        | (int(state.applied.antiAlias.enabled)<<16) | (int(state.applied.antiAlias.method)<<17)
+        | (int(state.applied.antiAlias.enabled && !state.antiAliasPassThrough)<<16) | ((int(state.applied.antiAlias.method)&3)<<17) | ((int(state.applied.antiAlias.method)&4)<<28)
         | (int(state.applied.srTarget)<<19) | (int(state.fgActive)<<22)
         | (int(vfgPresented)<<23) | (int(hud)<<24);
     const bool reflexActive=state.presentationEffective.nvidiaLowLatency==engine::NvidiaLowLatency::On;

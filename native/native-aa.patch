@@ -1,0 +1,277 @@
+--- a/include/veyra/engine/AntiAliasSettings.h
++++ b/include/veyra/engine/AntiAliasSettings.h
+@@ -11,7 +11,7 @@
+ // behind super resolution.
+ inline constexpr uint32_t kMaxAntiAliasInstances = 2;
+ 
+-enum class AntiAliasMethod : uint8_t { Fxaa = 0, Smaa = 1, Mlaa = 2, Dlaa = 3 };
++enum class AntiAliasMethod : uint8_t { Fxaa = 0, Smaa = 1, Mlaa = 2, Dlaa = 3, FsrNative = 4 };
+ // DLAA (user request 2026-11-08): NVIDIA DLSS run at the instance's own size in
+ // its DLAA mode, with optical-flow motion. NVIDIA RTX only; captured frames carry
+ // no jitter, so it is temporal reconstruction without the sub-pixel samples a
+@@ -27,7 +27,7 @@
+ }
+ constexpr bool validAntiAliasMethod(AntiAliasMethod method) {
+     return method == AntiAliasMethod::Fxaa || method == AntiAliasMethod::Smaa || method == AntiAliasMethod::Mlaa ||
+-           method == AntiAliasMethod::Dlaa;
++           method == AntiAliasMethod::Dlaa || method == AntiAliasMethod::FsrNative;
+ }
+ 
+ struct AntiAliasSettings {
+@@ -56,7 +56,7 @@
+         AntiAliasSettings value = *this;
+         const AntiAliasSettings defaults;
+         if (!usesMlaaParameters()) { value.mlaaThreshold = defaults.mlaaThreshold; value.mlaaStrength = defaults.mlaaStrength; }
+-        if (method == AntiAliasMethod::Mlaa || method == AntiAliasMethod::Dlaa) value.quality = 0;
++        if (antiAliasQualityCount(method) == 1) value.quality = 0;
+         if (!usesTemporal()) {
+             value.temporal = AntiAliasTemporal::Off;
+             value.historyWeight = defaults.historyWeight;
+@@ -93,7 +93,7 @@
+ inline bool readAntiAlias(std::istream& in, AntiAliasSettings& a) {
+     int enabled = 0, method = 0, quality = 0, temporal = 0;
+     if (!(in >> enabled >> method >> quality >> a.mlaaThreshold >> a.mlaaStrength >> temporal >> a.historyWeight >> a.historyRejection)) return false;
+-    if (enabled < 0 || enabled > 1 || method < 0 || method > 3 || quality < 0 || quality > 255 || temporal < 0 || temporal > 2) return false;
++    if (enabled < 0 || enabled > 1 || method < 0 || method > 4 || quality < 0 || quality > 255 || temporal < 0 || temporal > 2) return false;
+     a.enabled = enabled != 0;
+     a.method = static_cast<AntiAliasMethod>(method);
+     a.quality = static_cast<uint8_t>(quality);
+--- a/include/veyra/engine/BackendRecovery.h
++++ b/include/veyra/engine/BackendRecovery.h
+@@ -2,7 +2,7 @@
+ #include "veyra/engine/EnhancementSettings.h"
+ 
+ namespace veyra::engine {
+-enum class FailedBackend { None, Infrastructure, OpticalFlow, NgxCore, Nr, Sr, Fg, VideoHdr, Dlaa };
++enum class FailedBackend { None, Infrastructure, OpticalFlow, NgxCore, Nr, Sr, Fg, VideoHdr, Dlaa, FsrNativeAa };
+ // NGX 310.9.1 definitions. A failure on 566.07 alone does not establish a
+ // universal minimum driver. Preserve the real result and suggest recovery.
+ constexpr const wchar_t* ngxFailureHint(uint64_t result) {
+@@ -42,6 +42,7 @@
+     case FailedBackend::Sr:return L"超分";
+     case FailedBackend::Fg:return L"帧生成";
+     case FailedBackend::VideoHdr:return L"RTX Video HDR";
++    case FailedBackend::FsrNativeAa:return L"FSR Native AA";
+     case FailedBackend::Dlaa:return L"DLAA";
+     default:return L"GPU / 输入 / 显示资源";
+     }
+@@ -55,7 +56,13 @@
+         for(auto& aa:settings.additionalAntiAlias)
+             if(aa.usesDlaa())aa.enabled=false;
+     };
++    const auto disableFsrAa=[&] {
++        if(settings.antiAlias.method==AntiAliasMethod::FsrNative)settings.antiAlias.enabled=false;
++        for(auto& aa:settings.additionalAntiAlias)
++            if(aa.method==AntiAliasMethod::FsrNative)aa.enabled=false;
++    };
+     switch(backend){
++    case FailedBackend::FsrNativeAa:disableFsrAa();break;
+     case FailedBackend::Dlaa:disableDlaa();break;
+     case FailedBackend::VideoHdr:settings.videoHdr.enabled=false;break;
+     case FailedBackend::Nr:settings.nr=false;break;
+@@ -77,7 +84,7 @@
+         if(settings.frameGenerationBackend==FrameGenerationBackend::Dlss)settings.multiplier=1;
+         break;
+     case FailedBackend::OpticalFlow:
+-        disableDlaa();
++        disableDlaa();disableFsrAa();
+         settings.nr=false;settings.multiplier=1;
+         // DLSS SR as the base or the second of a double SR.
+         if(!settings.videoSrQuality||(settings.dualSrEnabled&&!settings.dualSrQuality))settings.sr=false;
+--- a/include/veyra/pipeline/EnhanceGraph.h
++++ b/include/veyra/pipeline/EnhanceGraph.h
+@@ -1192,6 +1192,7 @@
+     void bindSignedHdrRestore(SignedHdrRestore& restore,ID3D12Resource* input,ID3D12Resource* output);
+     void finishTemporalOutput(ID3D12GraphicsCommandList* list,SignedHdrRestore& restore,ID3D12Resource* output);
+     struct DlaaInstance {
++        std::unique_ptr<gfx::FsrSrBackend> fsr;
+         std::unique_ptr<ngx::DlssSrBackend> backend;
+         ComPtr<ID3D12Resource> zeroMotion,depth,adaptedMotion;
+         SignedHdrRestore hdr;
+@@ -1204,6 +1205,7 @@
+     std::wstring antiAliasNotice_;
+     // This frame's flow fields are written (the frame's haveFlow), for DLAA motion.
+     bool frameFlowValid_=false;
++    float aaFrameTimeMs_=16.667f;
+     // An enabled DLAA instance that will run DLSS (not a still image, NVIDIA).
+     bool dlaaRequested() const;
+     // The source-size slot runs after the optical flow when it holds DLAA.
+--- a/src/pipeline/EnhanceGraph.cpp
++++ b/src/pipeline/EnhanceGraph.cpp
+@@ -537,7 +537,8 @@
+ }
+ 
+ bool EnhanceGraph::createAntiAlias(uint32_t parameter,uint32_t width,uint32_t height){
+-    if(desc_.antiAlias[parameter].usesDlaa()){
++    const bool fsr=desc_.antiAlias[parameter].method==engine::AntiAliasMethod::FsrNative;
++    if(fsr||desc_.antiAlias[parameter].usesDlaa()){
+         // DLAA: the output and constant zero motion / depth at this size; the DLSS
+         // feature is created with the NGX features (initNgxFeatures).
+         auto& d=dlaa_[parameter];d={};d.width=width;d.height=height;
+@@ -546,7 +547,16 @@
+         // passes the picture through, and the status says why.
+         const wchar_t* why=desc_.stillImage?L"图片不支持 DLAA":!context_.adapter().isNvidia?L"需要 NVIDIA RTX 显卡":
+             (desc_.noFeatures||desc_.noNgx)?L"增强功能已关闭":nullptr;
+-        if(why){d.copy=true;antiAliasNotice_+=std::format(L"抗锯齿实例 {} DLAA 未运行（{}），画面原样通过。",parameter+1,why);}
++        if(fsr){
++            d.fsr=std::make_unique<gfx::FsrSrBackend>();
++            if(desc_.noFeatures || desc_.stillImage ||
++               !d.fsr->initialize(context_.device(),width,height,width,height,desc_.hdrWorking())){
++                failedBackend_=engine::FailedBackend::FsrNativeAa;
++                veyra::log::warn("anti-alias","FSR Native AA provider unavailable");
++                return false;
++            }
++            veyra::log::info("anti-alias",std::format("FSR Native AA provider={} extent={}x{}",d.fsr->providerVersion(),width,height));
++        }else if(why){d.copy=true;antiAliasNotice_+=std::format(L"抗锯齿实例 {} DLAA 未运行（{}），画面原样通过。",parameter+1,why);}
+         bool created=antiAliasOutputs_[parameter]!=nullptr;
+         if(created&&!d.copy){
+             d.zeroMotion=makeTexture(context_.device(),width,height,DXGI_FORMAT_R16G16_FLOAT,false);
+@@ -559,8 +569,8 @@
+             created=d.zeroMotion&&d.depth&&(sharedMotion||d.adaptedMotion)&&
+                 (!desc_.hdrWorking()||createSignedHdrRestore(d.hdr,width,height));
+         }
+-        veyra::log::info("anti-alias",std::format("instance={} DLAA extent={}x{} hdr={} mode={}{}",parameter,width,height,desc_.hdrWorking(),
+-            d.copy?"copy":"dlss",created?"":" (texture creation failed)"));
++        veyra::log::info("anti-alias",std::format("instance={} native AA extent={}x{} hdr={} mode={}{}",parameter,width,height,desc_.hdrWorking(),
++            d.copy?"copy":fsr?"fsr-native":"dlss",created?"":" (texture creation failed)"));
+         return created;
+     }
+     auto& pass=antiAliasPasses_[parameter];
+@@ -619,7 +629,7 @@
+ bool EnhanceGraph::dispatchDlaa(ID3D12GraphicsCommandList* list,const SlotPass& pass,bool reset){
+     auto& d=dlaa_[pass.parameter];
+     if(!d.input||!pass.output)return false;
+-    if(d.copy||!d.backend||!d.backend->created()){
++    if(d.copy||(!d.fsr&&(!d.backend||!d.backend->created()))){
+         tracker_.transition(list,d.input,D3D12_RESOURCE_STATE_COPY_SOURCE);
+         tracker_.transition(list,pass.output,D3D12_RESOURCE_STATE_COPY_DEST);
+         list->CopyResource(pass.output,d.input);
+@@ -637,13 +647,23 @@
+     if(!motionValid){motion=d.zeroMotion.Get();++d.motionless;}
+     if(!d.motionLogged&&frameFlowValid_){
+         d.motionLogged=true;
+-        veyra::log::info("anti-alias",std::format("instance={} DLAA motion={} extent={}x{} flow={}x{}",pass.parameter,field,d.width,d.height,nvofW_,nvofH_));
++        veyra::log::info("anti-alias",std::format("instance={} native AA motion={} extent={}x{} flow={}x{}",pass.parameter,field,d.width,d.height,nvofW_,nvofH_));
+     }
+     tracker_.transition(list,d.input,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+     tracker_.transition(list,motion,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+     tracker_.transition(list,d.depth.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+     auto* target=d.hdr.raw?d.hdr.raw.Get():pass.output;
+     tracker_.transition(list,target,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++    if(d.fsr){
++        if(!d.fsr->evaluate(list,d.input,motion,d.depth.Get(),target,d.width,d.height,d.width,d.height,
++                            reset||!motionValid,aaFrameTimeMs_)){
++            failedBackend_=engine::FailedBackend::FsrNativeAa;
++            return false;
++        }
++        ++d.evaluations;
++        finishTemporalOutput(list,d.hdr,pass.output);
++        return true;
++    }
+     ngx::DlssSrBackend::EvalDesc ed{};
+     ed.color=d.input;ed.output=target;ed.depth=d.depth.Get();ed.motionVectors=motion;
+     ed.reset=reset||!motionValid;
+@@ -868,7 +888,12 @@
+     const auto vendor=context_.adapter().vendorId;
+     const bool intelXess=vendor==0x8086&&(xessEnabled()||(desc_.enableSr&&
+         (desc_.finalSrQuality()==engine::kVideoSrXess||desc_.firstSrRuns(engine::kVideoSrXess))));
+-    if((vendor==0x1002||intelXess)&&desc_.opticalFlowBackend==engine::OpticalFlowBackend::Nvidia)
++    const bool fsrAa=std::any_of(desc_.antiAlias.begin(),desc_.antiAlias.end(),[](const auto& aa){
++        return aa.enabled&&aa.method==engine::AntiAliasMethod::FsrNative;
++    });
++    if(fsrAa&&!context_.adapter().isNvidia&&desc_.opticalFlowBackend==engine::OpticalFlowBackend::Nvidia)
++        desc_.opticalFlowBackend=engine::OpticalFlowBackend::GpuDis;
++    else if((vendor==0x1002||intelXess)&&desc_.opticalFlowBackend==engine::OpticalFlowBackend::Nvidia)
+         desc_.opticalFlowBackend=engine::OpticalFlowBackend::AmdFidelityFx;
+     if(desc_.opticalFlowBackend==engine::OpticalFlowBackend::AmdFidelityFx&&desc.amdFlowHalfResolution){nvofW_=std::max(1u,nvofW_/2);nvofH_=std::max(1u,nvofH_/2);}
+     diagnostics::DiagnosticEvent initDiagnostic;initDiagnostic.stage="initialize";initDiagnostic.identity={epoch_+1,desc.settingsRevision,0};initDiagnostic.resolution.source={srcW_,srcH_};initDiagnostic.resolution.base=initDiagnostic.resolution.fg=initDiagnostic.resolution.output={workW_,workH_};initDiagnostic.resolution.nr={nrW_,nrH_};initDiagnostic.resolution.flow={nvofW_,nvofH_};initDiagnostic.flowApplied=std::to_string(unsigned(desc.flowQuality));initDiagnostic.runtimeHash="unverified-user-replaceable";Logger::diagnosticContext(initDiagnostic);
+@@ -978,7 +1003,9 @@
+     unsigned dlaaInstances=0, dlaaCopies=0;
+     const bool canRunDlaa=context_.adapter().isNvidia&&!desc_.stillImage&&!desc_.noFeatures&&!desc_.noNgx;
+     for(const auto& aa:desc_.antiAlias){
+-        if(!aa.enabled||!aa.usesDlaa())continue;
++        if(!aa.enabled)continue;
++        if(aa.method==engine::AntiAliasMethod::FsrNative){++dlaaInstances;continue;}
++        if(!aa.usesDlaa())continue;
+         if(canRunDlaa)++dlaaInstances;else ++dlaaCopies;
+     }
+     const uint64_t dlaaPixels=uint64_t(std::max(workW_,srcW_))*std::max(workH_,srcH_);
+@@ -1988,7 +2015,8 @@
+     // FSR upscaling is a FidelityFX effect: a session whose only feature is
+     // FSR SR must not require (or fail on) the NGX core.
+     const bool needNgxCore = (nrEnabled_ && !lmxxfNr_) || (fgEnabled_ && !fsrEnabled() && !vfgBackend_ && !anr && !amfFrc_ && !rife_) || desc_.convertVideoHdr() ||
+-        (srEnabled_ && (desc_.finalSrQuality()==0 || desc_.firstSrRuns(0) || ngxVideoSrPass(desc_))) || dlaaRequested();
++        (srEnabled_ && (desc_.finalSrQuality()==0 || desc_.firstSrRuns(0) || ngxVideoSrPass(desc_))) ||
++        std::any_of(dlaa_.begin(),dlaa_.end(),[](const auto& d){return d.width&&!d.copy&&!d.fsr;});
+     if (!needNgxCore) {
+         veyra::log::info("graph", "NGX core skipped: lmxxf NR / AMD FSR stages use their own runtimes");
+     }
+@@ -2299,7 +2327,7 @@
+     // notice; playback and every other effect go on.
+     for(uint32_t i=0;i<dlaa_.size();++i){
+         auto& d=dlaa_[i];
+-        if(!d.width||d.copy)continue;
++        if(!d.width||d.copy||d.fsr)continue;
+         ngx::DlssSrBackend::CreateDesc dd{};
+         dd.inputWidth=dd.outputWidth=d.width;dd.inputHeight=dd.outputHeight=d.height;
+         dd.perfQuality=1;dd.enableOutputSubrects=false;dd.model=desc_.dlssSrModel;dd.nativeResolution=true;
+@@ -3353,6 +3381,7 @@
+     diagnostics::CpuStallTrace cpuTrace("graph-cpu-stall",sourceFrameId,30.0);
+     failedBackend_=engine::FailedBackend::Infrastructure;
+     out = FrameOutputs{};
++    aaFrameTimeMs_=prevValid_&&ptsMs>prevPtsMs_?float(ptsMs-prevPtsMs_):16.667f;
+     out.ptsMs = ptsMs;
+     if(!sourceFrameId)sourceFrameId=realFrameIndex_+1;
+     // The per-frame diagnostic context is only consumed when a warning or
+@@ -5229,7 +5258,9 @@
+     // but has this NGX-only stage explicitly disabled in the graph. Do not
+     // reject unrelated live settings in that degraded, playable state.
+     if(s.nr&&desc_.enableNr&&!nrPreparing_&&!nrCreated())return false;
+-    const auto requestedFlow=context_.adapter().vendorId==0x1002&&s.opticalFlowBackend==engine::OpticalFlowBackend::Nvidia
++    const bool fsrAa=std::any_of(dlaa_.begin(),dlaa_.end(),[](const auto& d){return bool(d.fsr);});
++    const auto requestedFlow=fsrAa&&!context_.adapter().isNvidia&&s.opticalFlowBackend==engine::OpticalFlowBackend::Nvidia
++        ?engine::OpticalFlowBackend::GpuDis:context_.adapter().vendorId==0x1002&&s.opticalFlowBackend==engine::OpticalFlowBackend::Nvidia
+         ?engine::OpticalFlowBackend::AmdFidelityFx:s.opticalFlowBackend;
+     const bool usesSharedFlow=dlaaRequested()||nvofStandalone_||(desc_.enableFg&&desc_.fgUsesFlow())||
+         (srEnabled_&&desc_.srUsesFlow()&&temporalSrPass(desc_));
+--- a/tests/integration/AntiAliasGpuTests.cpp
++++ b/tests/integration/AntiAliasGpuTests.cpp
+@@ -1054,6 +1054,18 @@
+     c.push_back({"node-prenr", [] { return nodeCase("node-prenr", {srNode(), aaNode(aa(AntiAliasMethod::Smaa, 2)), nrNode()}, 1); }});
+     c.push_back({"node-source-and-tail", [] {
+         return nodeCase("node-source-and-tail", {aaNode(aa(AntiAliasMethod::Smaa, 0)), srNode(), nrNode(), aaNode(aa(AntiAliasMethod::Fxaa, 1))}, 2); }});
++    c.push_back({"fsr-native-aa-1440p", [] {
++        const auto run=dlaaRun(aa(AntiAliasMethod::FsrNative,0),6,2,false,false,false,0,false,true);
++        check(run.ok && run.dlaa==6 && run.motion==5 && run.sr==0 &&
++              run.last.width==2560 && run.last.height==1440, "Native AA preserves 1440p with adapted motion");
++        return failures?1:0;
++    }});
++    c.push_back({"fsr-native-aa", [] {
++        const auto run=dlaaRun(aa(AntiAliasMethod::FsrNative,0),12,1,false,false,false);
++        check(run.ok && run.dlaa==12 && run.motion>0 && run.sr==0 &&
++              run.last.width==640 && run.last.height==360, "FSR applies AA with motion at source extent");
++        return failures?1:0;
++    }});
+     c.push_back({"dlaa-sdr", [] { return dlaaCase("dlaa-sdr", false); }});
+     c.push_back({"dlaa-sr", [] { return dlaaCase("dlaa-sr", true); }});
+     c.push_back({"dlaa-two", [] { return dlaaCase("dlaa-two",false,true); }});
+--- a/include/veyra/engine/EngineController.h
++++ b/include/veyra/engine/EngineController.h
+@@ -231,6 +231,7 @@
+     // 1 = 2X). 0 = no FSR session has reported yet.
+     int fsrMaxGeneratedFrames=0;
+     std::string fsrProviderVersion;
++    bool antiAliasPassThrough=false;
+     std::string fsrSrProviderVersion;
+     bool running=false,failed=false,image=false,capture=false,remotePlay=false;
+     // The session ended because the GPU stopped completing work (frame-ready timeout or a
+--- a/src/engine/EngineController.cpp
++++ b/src/engine/EngineController.cpp
+@@ -1304,6 +1304,7 @@
+                 fsrMaxGeneratedFramesCap_=graph->fsrEnabled()&&graph->fsrActive()?int((graph->fsrActive()?1u:0u)):0;
+                 snapshot_.fsrMaxGeneratedFrames=fsrMaxGeneratedFramesCap_;
+                 snapshot_.fsrProviderVersion=graph->fsrProviderVersion();
++                snapshot_.antiAliasPassThrough=!graph->antiAliasNotice().empty();
+                 snapshot_.fsrSrProviderVersion=graph->fsrSrProviderVersion();
+                 snapshot_.hudLockState=graph->hudLockState();
+                 snapshot_.dynamicHudState=graph->dynamicHudState();
