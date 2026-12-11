@@ -29,6 +29,12 @@ Join-Path $qa 'test-video'
 - Press **Space** to pause. Check for **Playback paused** and two `session-sample` entries with the same frame count. Press **Space** again and verify that frames advance on the same `videoHwnd`.
 - To exercise unlinking, start with a new temporary directory. In its `test-video` subdirectory, create a dummy `console.dat` and pass a nonexistent video path to the launcher. In **Settings**, canceling should preserve the file. Confirming should remove only the dummy file. Keep the fixture offline throughout this test.
 
+## AMD Radeon Anti-Lag 2 and tearing checks
+
+For Radeon hardware, select **AMD Radeon Anti-Lag 2** under **Frame Generation** or in quick settings. It defaults to off. In a local replay, check for `[anti-lag2] source pacing active` after enabling it. The player submits source-frame pacing and tags its own generated presents. External Next Boost owns the output of its separate process. The player disables Anti-Lag 2 on unsupported adapters, when XeSS owns presentation, or after a driver error.
+
+To check tearing policy in Windows, capture both processes with PresentMon during the same replay. Compare Next Boost off, balanced, and lower-latency queue using the same 1440p surface. Group by process ID because the generator can restart in balanced mode after a late-frame warning. Check `AllowsTearing`, `SyncInterval` and `PresentFlags` in the CSV, and match `@source`, `@fps` and `queueRequested` in the player log. A physical scanout capture is needed to check for visible tear lines on a particular display.
+
 ## NVIDIA Reflex Low Latency at 1440p
 
 Use **Quick settings → Frame Generation → NVIDIA Reflex Low Latency** during playback. The preference starts off and applies to the PSFlow renderer with either internal or external frame generation. Next Boost controls its own capture queue. When changing Reflex during playback, the confirmation uses the effective state reported by the engine.

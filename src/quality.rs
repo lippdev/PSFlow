@@ -130,7 +130,7 @@ mod tests {
         for f in &fields {
             assert_eq!(scopes.iter().filter(|scope| scope.contains(f)).count(), 1);
         }
-        for (scope, expected) in scopes.into_iter().zip([85, 124, 13]) {
+        for (scope, expected) in scopes.into_iter().zip([85, 124, 14]) {
             let values = scope.defaults(&fields, &edited);
             assert_eq!(
                 values.iter().zip(&edited).filter(|(a, b)| a != b).count(),
@@ -159,6 +159,7 @@ mod tests {
             ("frameGenerationBackend", 4.),
             ("finalFpsOnly", 0.),
             ("nvidiaReflex", 0.),
+            ("amdAntiLag", 0.),
         ] {
             assert_eq!(
                 defaults[fields.iter().position(|f| f.path == path).unwrap()],

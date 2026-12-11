@@ -216,6 +216,7 @@ struct Portal {
     status: i32,
     effect_status: i32,
     reflex_active: bool,
+    anti_lag_active: bool,
     notice: String,
     pip_notice: bool,
     confirmation: Option<Confirmation>,
@@ -459,7 +460,8 @@ impl Portal {
                             }
                             let effects = (state & 0x0fff_ff00) >> 8;
                             let reception_updated = state & (1 << 29) != 0;
-                            let state = state & 0xff;
+                            p.anti_lag_active = state & 0x80 != 0;
+                            let state = state & 0x7f;
                             if reception_updated || (state != 2 && p.reception.is_some()) {
                                 let sample = if state == 2 && !p.local_preview {
                                     p.reception_reader.and_then(|read| {
@@ -665,6 +667,7 @@ impl Portal {
             status: 0,
             effect_status: 0,
             reflex_active: false,
+            anti_lag_active: false,
             notice,
             pip_notice: false,
             confirmation: None,

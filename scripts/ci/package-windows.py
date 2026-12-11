@@ -34,6 +34,7 @@ def copy_media_libraries(stage, folders):
 def notices(stage, args):
     licenses = stage / "licenses"
     licenses.mkdir()
+    shutil.copy2(ROOT / "native/amd-antilag2/ffx_antilag2_dx12.h", licenses / "AMD-Anti-Lag-2.txt")
     shutil.copy2(ROOT / "LICENSE", stage)
     shutil.copy2(args.engine / "THIRD_PARTY_NOTICES.md", stage)
     shutil.copytree(args.engine / "licenses", licenses / "veyra")

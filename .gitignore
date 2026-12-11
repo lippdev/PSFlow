@@ -2,6 +2,8 @@
 /dist/
 /prototypes/
 /native/*
+!/native/amd-antilag2/
+!/native/amd-anti-lag.patch
 !/native/CMakeLists.txt
 !/native/prepare-engine.ps1
 !/native/remote-vfg.patch

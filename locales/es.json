@@ -4,6 +4,9 @@
   "decimal": ",",
   "group": ".",
   "messages": {
+    "AMD Radeon Anti-Lag 2 is unavailable for this session.": "AMD Radeon Anti-Lag 2 no está disponible en esta sesión.",
+    "AMD Radeon Anti-Lag 2": "AMD Radeon Anti-Lag 2",
+    "Paces source frames on supported Radeon GPUs and drivers.": "Regula el ritmo de los fotogramas de origen con GPU Radeon y controladores compatibles.",
     "NVIDIA Reflex Low Latency": "NVIDIA Reflex Low Latency",
     "Reduces the player render queue on supported NVIDIA GPUs.": "Reduce la cola de renderizado del reproductor en GPU NVIDIA compatibles.",
     "Keep aspect ratio": "Mantener proporción",

@@ -1,0 +1,99 @@
+--- a/include/veyra/engine/PresentationSettings.h
++++ b/include/veyra/engine/PresentationSettings.h
+@@ -29,6 +29,7 @@
+     // explicit Vsync (G-SYNC/FreeSync + V-SYNC, see presentationVsync below).
+     bool variableRefresh=false;
+     NvidiaLowLatency nvidiaLowLatency=NvidiaLowLatency::Off;
++    bool amdAntiLag=false;
+     bool operator==(const PresentationSettings&) const = default;
+     bool valid()const{return unsigned(mode)<=2&&unsigned(display)<=2&&unsigned(outputRate)<=2&&unsigned(nvidiaLowLatency)<=1&&std::isfinite(customFps)&&customFps>=1.0&&customFps<=1000.0;}
+ };
+--- a/include/veyra/engine/VideoPresenter.h
++++ b/include/veyra/engine/VideoPresenter.h
+@@ -9,6 +9,7 @@
+ #include "veyra/engine/HdrOutputTuning.h"
+ #include "veyra/gfx/CommandSlotRing.h"
+ #include "veyra/gfx/ReflexSession.h"
++#include "amd-antilag2/amd_anti_lag.h"
+ #include "veyra/gfx/NvidiaVrr.h"
+ #include "veyra/engine/PresentationSettings.h"
+ #include "veyra/engine/PresentCapture.h"
+@@ -56,6 +57,7 @@
+     // GPU. The synchronous call stays; see FG_INDEPENDENT_REPAIR_EXECUTION.
+     // stallUs > 0: a live source; a driver low-latency Sleep longer than this,
+     // repeatedly, ends NVIDIA Low Latency for the session (ReflexSession).
++    psflow::AmdAntiLag antiLag;
+     bool beginSourceInput(uint64_t stallUs=0);
+     bool beginSourceProcessing();
+     void sourceProcessed(pipeline::FrameIdentity);
+--- a/src/engine/VideoPresenter.cpp
++++ b/src/engine/VideoPresenter.cpp
+@@ -728,6 +728,7 @@
+     if(presentationQueue_)graph.presentationSubmitted(slot,fence,ring.lastSignaledValue());
+     const auto dxgiStart=std::chrono::steady_clock::now();
+     lastPresentCallHost100ns_=std::chrono::duration_cast<std::chrono::nanoseconds>(dxgiStart.time_since_epoch()).count()/100;
++    antiLag.beforePresent(generated);
+     reflex_.presentStart(reflexFrame,generated);
+     const bool presented=sink_.present(st);
+     if(observePresent)capture_->presented(presented?lastPresentCallHost100ns_:0);
+@@ -815,4 +816,5 @@
+ void VideoPresenter::close(){
++    antiLag.close();
+     tearingDetector_.resetWindow();scanoutSampleAt_={};observedDisplayGeneration_=0;
+     metadataSent_=false;metadataDirty_=false;lastMetadata_={};sourceMetadata_={};metadataAttempt_={};
+     hdrPeakInfo_={};
+@@ -924,6 +926,8 @@
+         else requested.outputRate=OutputRateMode::Off;
+     }
+     auto effective=requested;
++    antiLag.configure(ctx.device(),requested.amdAntiLag,ctx.adapter().vendorId==0x1002,!xessActive());
++    effective.amdAntiLag=antiLag.active();
+     effective.hdrFgCompatibility=copyBeforePresent_;
+     std::wstring capNotice;
+     if((xessActive())&&requested.outputRate!=OutputRateMode::Off){
+--- a/src/engine/EngineController.cpp
++++ b/src/engine/EngineController.cpp
+@@ -1919,6 +1919,10 @@
+                 // confirmation); a change re-applies.
+                 const bool vrrChanged=presenter->vrrSync()!=VideoPresenter::vrrSyncWanted(requested,presenter->displayVrr());
+                 if(revision==pacingRevision&&presenterGeneration==presenter->generation()&&!vrrChanged&&!capRefreshChanged){
++                    if(presentationEffective.amdAntiLag!=presenter->antiLag.active()){
++                        presentationEffective.amdAntiLag=presenter->antiLag.active();
++                        std::lock_guard lock(mutex_);snapshot_.presentationEffective.amdAntiLag=presentationEffective.amdAntiLag;
++                    }
+                     // Reflex dropped out at runtime: the queue-depth part of the
+                     // low-latency setting stays, so only the status line changes.
+                     if(presentationEffective.nvidiaLowLatency!=NvidiaLowLatency::Off&&!presenter->reflexActive()&&presenter->reflexFailed()){
+@@ -1933,7 +1937,7 @@
+                     }
+                     return;
+                 }
+-                if(isImage){requested.enabled=false;requested.nvidiaLowLatency=NvidiaLowLatency::Off;}
++                if(isImage){requested.amdAntiLag=false;requested.enabled=false;requested.nvidiaLowLatency=NvidiaLowLatency::Off;}
+                 std::wstring message;
+                 presentationEffective=presenter->configurePresentation(ctx,requested,options.fg,message);
+                 presentationPaced=presenter->pacingActive()&&!legacyVsyncQueue;
+@@ -2962,6 +2966,7 @@
+                 // A driver Sleep beyond this (once per accepted live source; the GPU
+                 // already finished the last one here) is a stall, see ReflexSession.
+                 const auto reflexStallUs=isCapture?uint64_t(std::max(6000.0,0.6e6/std::clamp(activeSource->info().averageFps,10.0,500.0))):0;
++                if(!paused_&&!isImage)presenter->antiLag.beforeSource();
+                 if(!presenter->beginSourceInput(reflexStallUs)){status(L"XeSS input timing failed",true);break;}
+                 const auto decodeStart=Clock::now();
+                 loopTrace.mark("controlAndSchedule");
+@@ -3841,6 +3846,7 @@
+                 // exercises missed deadlines and recovery without changing
+                 // settings/history or inventing GPU execution timestamps.
+                 wchar_t testWork[16]{};
++                presenter->antiLag.consumeSource();
+                 const auto currentReflexFrame=(!paused_&&!isImage)?presenter->beginReflex():0;
+                 if(!isImage&&GetEnvironmentVariableW(L"VEYRA_TEST_VIDEO_WORK_MS",testWork,16))std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(_wtoi(testWork),0,150)));
+                 loopTrace.mark("prepare");
+@@ -3852,6 +3858,7 @@
+                     // The first checkpoint: a frame due before the graph's first one.
+                     if(!historyReset)presentDuringProcess();
+                     processed=!injectedReject&&graph->process(frame,pts,historyReset,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0,admitFg,previewFgMultiplier,(paused_||isImage)&&transaction,presentDuringProcess,pkt.doviEl,&pkt.doviP7);}
++                    if(processed&&!paused_&&!isImage)presenter->antiLag.rendered();
+                     presenter->endReflex(currentReflexFrame);
+                     processSlotWaitMs=ring.cpuWaitMilliseconds()-processWaitMsBase;
+                 }

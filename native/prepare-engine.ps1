@@ -33,7 +33,7 @@ try {
 } finally {
     $zip.Dispose()
 }
-foreach ($patch in 'remote-vfg.patch', 'remote-sr.patch', 'remoteplay-portability.patch') {
+foreach ($patch in 'remote-vfg.patch', 'remote-sr.patch', 'remoteplay-portability.patch', 'amd-anti-lag.patch') {
     git -C $engine apply --whitespace=error (Join-Path $PSScriptRoot $patch)
     if ($LASTEXITCODE) { throw "Could not apply $patch to the engine." }
 }

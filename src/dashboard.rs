@@ -19,7 +19,7 @@ fn range_value(min: f32, max: f32, step: f32, ratio: f32) -> f32 {
 fn fg_field_visible(path: &str, backend: u32) -> bool {
     let external = backend >= next_boost_fg::FIRST_EXTERNAL;
     match path {
-        "frameGenerationBackend" | "multiplier" | "nvidiaReflex" => true,
+        "frameGenerationBackend" | "multiplier" | "nvidiaReflex" | "amdAntiLag" => true,
         "finalFpsOnly" | "nextBoostHud" | "nextBoostLowDelay" => external,
         "vfgQuality" | "vfgAutoRegulate" => backend == 4,
         "fgMotion" => !external && !matches!(backend, 4 | 6 | 7),
@@ -436,6 +436,7 @@ impl Portal {
         let wanted = self.values[i] as u32;
         let (name, actual) = match field {
             "nvidiaReflex" => ("NVIDIA Reflex Low Latency", u32::from(self.reflex_active)),
+            "amdAntiLag" => ("AMD Radeon Anti-Lag 2", u32::from(self.anti_lag_active)),
             "nr" => ("DLSS 5", (status >> 4 & 1) as u32),
             "sr" => (tr("Super resolution"), (status >> 7 & 1) as u32),
             "srTarget" if status & 128 != 0 => {
@@ -477,6 +478,9 @@ impl Portal {
             };
             format!("{name} · {value}")
         } else if elapsed.as_secs() >= 5 {
+            if field == "amdAntiLag" && wanted == 1 && actual == 0 {
+                return tr("AMD Radeon Anti-Lag 2 is unavailable for this session.").into();
+            }
             if field == "multiplier" {
                 msg!(
                     "Frame Gen · engine reports {actual}×",
@@ -1000,6 +1004,7 @@ impl Portal {
                         | "multiplier"
                         | "finalFpsOnly"
                         | "nvidiaReflex"
+                        | "amdAntiLag"
                         | "nextBoostHud"
                         | "nextBoostLowDelay"
                 )
@@ -1291,6 +1296,7 @@ impl Portal {
                     | "frameGenerationBackend"
                     | "finalFpsOnly"
                     | "nvidiaReflex"
+                    | "amdAntiLag"
                     | "nextBoostHud"
                     | "nextBoostLowDelay" => true,
                     "srTarget" => self.setting_value("sr") != 0.,
@@ -1647,6 +1653,7 @@ impl Portal {
     fn field_hint(path: &str) -> &'static str {
         match path {
             "nvidiaReflex" => tr("Reduces the player render queue on supported NVIDIA GPUs."),
+            "amdAntiLag" => tr("Paces source frames on supported Radeon GPUs and drivers."),
             "srTarget" => tr("Resolution shown on screen after upscaling."),
             "videoSrQuality" => {
                 tr("DLSS sharpens the image. RTX and FSR offer lighter alternatives.")
@@ -3087,7 +3094,12 @@ mod tests {
     #[test]
     fn frame_generation_search_and_sections_show_only_applicable_controls() {
         let capture = crate::next_boost_fg::FIRST_EXTERNAL;
-        for path in ["frameGenerationBackend", "multiplier", "nvidiaReflex"] {
+        for path in [
+            "frameGenerationBackend",
+            "multiplier",
+            "nvidiaReflex",
+            "amdAntiLag",
+        ] {
             assert!(fg_field_visible(path, 4) && fg_field_visible(path, capture));
         }
         for path in ["nextBoostHud", "nextBoostLowDelay", "finalFpsOnly"] {
