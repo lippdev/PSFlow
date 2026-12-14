@@ -210,7 +210,7 @@ struct Portal {
     pair_help_open: bool,
     hardware: hardware::Hardware,
     fields: Vec<quality::Field>,
-    next_boost_option_indices: [usize; 7],
+    next_boost_option_indices: [usize; next_boost_fg::CAPTURE_FIELDS.len()],
     values: Vec<f32>,
     page: Page,
     inputs: [String; 3],
@@ -237,7 +237,7 @@ impl Page {
 }
 
 impl Portal {
-    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &Window, hardware: hardware::Hardware, cx: &mut Context<Self>) -> Self {
         let handle = HasWindowHandle::window_handle(window).unwrap();
         let RawWindowHandle::Win32(hwnd) = handle.as_raw() else {
             unreachable!()
@@ -289,7 +289,6 @@ impl Portal {
                     .as_ptr(),
             )
         });
-        let hardware = hardware::Hardware::detect();
         if media.0.is_null() {
             notice = tr("The video surface is unavailable.").into()
         } else {
@@ -326,16 +325,8 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
-        let next_boost_option_indices = [
-            "finalFpsOnly",
-            "nextBoostHud",
-            "nextBoostLowDelay",
-            "sr",
-            "videoSrQuality",
-            "srTarget",
-            "srMotion",
-        ]
-        .map(|path| fields.iter().position(|f| f.path == path).unwrap());
+        let next_boost_option_indices = next_boost_fg::CAPTURE_FIELDS
+            .map(|path| fields.iter().position(|f| f.path == path).unwrap());
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -523,6 +514,7 @@ impl Portal {
                             let options = p.next_boost_options(backend);
                             if p.next_boost_fg
                                 .tick(&root, hwnd, multiplier, backend, options)
+                                && (drawer_visible || !playing || feedback)
                             {
                                 cx.notify();
                             }
@@ -1278,7 +1270,10 @@ impl Portal {
             cx.notify();
             return;
         }
-        let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
+        let capture_option = matches!(
+            f.path,
+            "nextBoostHud" | "nextBoostLowDelay" | "finalFpsOnly"
+        );
         if !capture_option && !submit_quality(self.media.0, &self.values) {
             session_event(&format!(
                 "effect={} result=rejected retained={}",
@@ -2506,7 +2501,10 @@ fn main() {
     // GPUI's DirectComposition surface can cover the native DXGI child.
     // Set the renderer mode before GPUI starts any threads.
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
-    Application::new().with_assets(dashboard::Assets).run(|cx| {
+    // Probe once while GPUI starts. Finish before opening the native player and its log.
+    let probe = std::thread::spawn(hardware::Hardware::detect);
+    let app = Application::new().with_assets(dashboard::Assets);
+    app.run(move |cx| {
         typography::register_fonts(cx.text_system());
 
         let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
@@ -2520,7 +2518,10 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                |w, cx| cx.new(|cx| Portal::new(w, cx)),
+                move |w, cx| {
+                    let hardware = probe.join().expect("GPU capability probe failed");
+                    cx.new(|cx| Portal::new(w, hardware, cx))
+                },
             )
             .expect("janela GPUI");
         let view = main.update(cx, |_, _, cx| cx.entity()).unwrap();

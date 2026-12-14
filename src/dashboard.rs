@@ -972,8 +972,10 @@ impl Portal {
     }
 
     pub(super) fn quick_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let measured_fps =
-            player::motion_metric(self.next_boost_fg.final_fps, &self.next_boost_fg.status);
+        let measured_fps = player::motion_metric(
+            self.setting_value("finalFpsOnly") != 0.,
+            &self.next_boost_fg.status,
+        );
         let stats = div()
             .w_full()
             .min_w_0()
