@@ -237,7 +237,7 @@ impl Page {
 }
 
 impl Portal {
-    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &Window, hardware: hardware::Hardware, cx: &mut Context<Self>) -> Self {
         let handle = HasWindowHandle::window_handle(window).unwrap();
         let RawWindowHandle::Win32(hwnd) = handle.as_raw() else {
             unreachable!()
@@ -289,7 +289,6 @@ impl Portal {
                     .as_ptr(),
             )
         });
-        let hardware = hardware::Hardware::detect();
         if media.0.is_null() {
             notice = tr("The video surface is unavailable.").into()
         } else {
@@ -2506,7 +2505,10 @@ fn main() {
     // GPUI's DirectComposition surface can cover the native DXGI child.
     // Set the renderer mode before GPUI starts any threads.
     unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
-    Application::new().with_assets(dashboard::Assets).run(|cx| {
+    // Probe once while GPUI starts. Finish before opening the native player and its log.
+    let probe = std::thread::spawn(hardware::Hardware::detect);
+    let app = Application::new().with_assets(dashboard::Assets);
+    app.run(move |cx| {
         typography::register_fonts(cx.text_system());
 
         let b = Bounds::centered(None, size(px(1150.), px(680.)), cx);
@@ -2520,7 +2522,10 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                |w, cx| cx.new(|cx| Portal::new(w, cx)),
+                move |w, cx| {
+                    let hardware = probe.join().expect("GPU capability probe failed");
+                    cx.new(|cx| Portal::new(w, hardware, cx))
+                },
             )
             .expect("janela GPUI");
         let view = main.update(cx, |_, _, cx| cx.entity()).unwrap();
