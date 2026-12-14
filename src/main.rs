@@ -210,7 +210,7 @@ struct Portal {
     pair_help_open: bool,
     hardware: hardware::Hardware,
     fields: Vec<quality::Field>,
-    next_boost_option_indices: [usize; 7],
+    next_boost_option_indices: [usize; next_boost_fg::CAPTURE_FIELDS.len()],
     values: Vec<f32>,
     page: Page,
     inputs: [String; 3],
@@ -325,16 +325,8 @@ impl Portal {
             .position(|f| f.path == "frameGenerationBackend")
             .unwrap();
         let multiplier_index = fields.iter().position(|f| f.path == "multiplier").unwrap();
-        let next_boost_option_indices = [
-            "finalFpsOnly",
-            "nextBoostHud",
-            "nextBoostLowDelay",
-            "sr",
-            "videoSrQuality",
-            "srTarget",
-            "srMotion",
-        ]
-        .map(|path| fields.iter().position(|f| f.path == path).unwrap());
+        let next_boost_option_indices = next_boost_fg::CAPTURE_FIELDS
+            .map(|path| fields.iter().position(|f| f.path == path).unwrap());
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -522,6 +514,7 @@ impl Portal {
                             let options = p.next_boost_options(backend);
                             if p.next_boost_fg
                                 .tick(&root, hwnd, multiplier, backend, options)
+                                && (drawer_visible || !playing || feedback)
                             {
                                 cx.notify();
                             }
@@ -1277,7 +1270,10 @@ impl Portal {
             cx.notify();
             return;
         }
-        let capture_option = matches!(f.path, "nextBoostHud" | "nextBoostLowDelay");
+        let capture_option = matches!(
+            f.path,
+            "nextBoostHud" | "nextBoostLowDelay" | "finalFpsOnly"
+        );
         if !capture_option && !submit_quality(self.media.0, &self.values) {
             session_event(&format!(
                 "effect={} result=rejected retained={}",

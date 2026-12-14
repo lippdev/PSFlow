@@ -11,25 +11,31 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub const CAPTURE_FIELDS: [&str; 6] = [
+    "nextBoostHud",
+    "nextBoostLowDelay",
+    "sr",
+    "videoSrQuality",
+    "srTarget",
+    "srMotion",
+];
 pub const FIRST_EXTERNAL: u32 = 9;
 const REVIEWED_ENGINE: &str = "966998205b6e90e298badf6610b64f8eb345652d588a0b7fbcd3a2a779484375";
 const HUD_REPORT_WAIT: Duration = Duration::from_secs(25);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
-    pub final_only: bool,
     pub hud: bool,
     pub low_delay: bool,
     share_gpu: bool,
 }
 
 impl Options {
-    pub fn from_settings(backend: u32, values: [f32; 7]) -> Self {
-        let [counter, hud, delay, sr, algorithm, target, motion] = values;
+    pub fn from_settings(backend: u32, values: [f32; 6]) -> Self {
+        let [hud, delay, sr, algorithm, target, motion] = values;
         // At 8K let DLSS feed Next Boost without real-time preemption from the interpolator.
         let automatic_dlss_8k = sr != 0. && algorithm == 0. && target == 2. && motion == 2.;
         Self {
-            final_only: counter != 0.,
             hud: hud != 0.,
             low_delay: delay != 0.,
             share_gpu: backend == 9 && automatic_dlss_8k && delay == 0.,
@@ -213,7 +219,6 @@ pub struct NextBoostFg {
     balanced_fallback: bool,
     capture_hwnd: isize,
     source_confirmed: bool,
-    pub final_fps: Option<u32>,
     backend: u32,
     stopping: Option<Instant>,
     pub status: Status,
@@ -278,7 +283,6 @@ impl NextBoostFg {
         if !self.status.failed() {
             match message {
                 "capture paused" => {
-                    self.final_fps = None;
                     self.status = Status::CapturePaused;
                 }
                 "capture resumed" if self.status == Status::CapturePaused => {
@@ -488,11 +492,6 @@ impl NextBoostFg {
                     }
                     Some("@fps") if !self.status.failed() => {
                         if let (Some(base), Some(out)) = (parts.next(), parts.next()) {
-                            self.final_fps = if self.options.final_only {
-                                out.parse().ok()
-                            } else {
-                                None
-                            };
                             self.status = match (base.parse::<u32>(), out.parse::<u32>()) {
                                 (Ok(source), Ok(output)) => Status::Rates { source, output },
                                 _ if self.status == Status::CapturePaused => Status::CapturePaused,
@@ -510,7 +509,6 @@ impl NextBoostFg {
                     Some("@error") | Some("@mfg")
                         if line.starts_with("@error") || line.starts_with("@mfg unavailable") =>
                     {
-                        self.final_fps = None;
                         self.applied_multiplier = 0;
                         if self.options.hud {
                             self.hud = Hud::Unavailable;
@@ -527,7 +525,6 @@ impl NextBoostFg {
                 "Next Boost error · the WGC source is not the PSFlow video window.",
             );
             self.applied_multiplier = 0;
-            self.final_fps = None;
             self.stop();
         }
         if self.stopping.is_none() && !changed {
@@ -552,7 +549,6 @@ impl NextBoostFg {
                     self.status = Status::Stopped;
                 }
                 self.applied_multiplier = 0;
-                self.final_fps = None;
                 unsafe { super::portal_motion_pid(0) };
                 self.child = None;
                 self.lines = None;
@@ -565,7 +561,6 @@ impl NextBoostFg {
             }
         }
         if changed {
-            self.final_fps = None;
             self.stop();
             if self.child.is_none() || wanted == 0 {
                 self.requested = wanted;
@@ -611,19 +606,33 @@ impl Drop for NextBoostFg {
 mod tests {
     use super::*;
     #[test]
+    fn counter_format_does_not_restart_a_running_capture() {
+        let mut fg = NextBoostFg::default();
+        fg.backend = 9;
+        fg.requested = 2;
+        let options = |changed: &str| {
+            Options::from_settings(
+                9,
+                CAPTURE_FIELDS.map(|path| if path == changed { 1. } else { 0. }),
+            )
+        };
+        fg.options = options("");
+        assert!(!fg.request_changed(2, 9, options("finalFpsOnly")));
+        assert!(fg.request_changed(2, 9, options("nextBoostLowDelay")));
+    }
+
+    #[test]
     fn hidden_output_clears_rates_and_resume_waits_for_new_frames() {
         let mut fg = NextBoostFg::default();
         fg.status = Status::Rates {
             source: 60,
             output: 120,
         };
-        fg.final_fps = Some(120);
         fg.accept_diagnostic(
             diagnostic("12:00  [window] another program is in front (some window) - output hidden")
                 .unwrap(),
         );
         assert_eq!(fg.status, Status::CapturePaused);
-        assert_eq!(fg.final_fps, None);
         fg.accept_diagnostic(
             diagnostic("12:01  [window] the game is in front again - frames are made again")
                 .unwrap(),
@@ -651,7 +660,7 @@ mod tests {
 
     #[test]
     fn balanced_capture_shares_gpu_only_with_automatic_8k_dlss() {
-        let settings = [0., 0., 0., 1., 0., 2., 2.];
+        let settings = [0., 0., 1., 0., 2., 2.];
         let requests_normal = |backend, values, reviewed| {
             capture_options(reviewed, true, Options::from_settings(backend, values))
                 .lines()
@@ -662,7 +671,7 @@ mod tests {
         for generator in [4, 10, 11] {
             assert!(!requests_normal(generator, settings, true));
         }
-        for (index, value) in [(2, 1.), (3, 0.), (4, 5.), (5, 1.), (6, 1.)] {
+        for (index, value) in [(1, 1.), (2, 0.), (3, 5.), (4, 1.), (5, 1.)] {
             let mut changed = settings;
             changed[index] = value;
             assert!(!requests_normal(9, changed, true));

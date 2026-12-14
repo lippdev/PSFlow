@@ -9,8 +9,10 @@ pub(super) fn source_label(local_preview: bool, transport: i32) -> &'static str 
     }
 }
 
-pub(super) fn motion_metric(final_fps: Option<u32>, status: &Status) -> Option<String> {
-    if let Some(fps) = final_fps {
+pub(super) fn motion_metric(final_only: bool, status: &Status) -> Option<String> {
+    if let Status::Rates { output: fps, .. } = status
+        && final_only
+    {
         return Some(msg!("{fps} final FPS", fps = fps));
     }
     match status {
@@ -32,12 +34,12 @@ mod tests {
 
     #[test]
     fn fps_are_conditional_on_the_next_boost_output() {
-        assert_eq!(motion_metric(None, &Status::Idle), None);
-        assert_eq!(motion_metric(None, &Status::WaitingForFrames), None);
-        assert_eq!(motion_metric(None, &Status::Stopped), None);
+        assert_eq!(motion_metric(false, &Status::Idle), None);
+        assert_eq!(motion_metric(false, &Status::WaitingForFrames), None);
+        assert_eq!(motion_metric(false, &Status::Stopped), None);
         assert_eq!(
             motion_metric(
-                None,
+                false,
                 &Status::Rates {
                     source: 48,
                     output: 96
@@ -48,7 +50,7 @@ mod tests {
         );
         assert_eq!(
             motion_metric(
-                Some(115),
+                true,
                 &Status::Rates {
                     source: 58,
                     output: 115
