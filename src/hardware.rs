@@ -88,10 +88,12 @@ impl Hardware {
     }
 
     pub fn normalize(&self, fields: &[Field], values: &mut [f32]) {
+        let mut replaced_generator = false;
         for (field, value) in fields.iter().zip(values.iter_mut()) {
             let mask = self.choices(field.path);
             if mask != u32::MAX && mask & 1u32.checked_shl(*value as u32).unwrap_or(0) == 0 {
                 *value = if field.path == "frameGenerationBackend" {
+                    replaced_generator = true;
                     self.first_fg(false)
                         .or_else(|| self.first_fg(true))
                         .map_or(field.initial, |v| v as f32)
@@ -102,7 +104,6 @@ impl Hardware {
                 };
             }
             match field.path {
-                "multiplier" if self.fg == 0 => *value = 1.,
                 "nr" | "sr" | "protection.enabled" | "nvidiaReflex" | "amdAntiLag"
                 | "videoHdr.enabled"
                     if !self.visible(field) =>
@@ -112,6 +113,11 @@ impl Hardware {
                 "dualSrEnabled" if self.sr == 0 => *value = 0.,
                 _ => {}
             }
+        }
+        if replaced_generator {
+            // A saved multiplier belongs to the selected engine, not its fallback.
+            let multiplier = fields.iter().position(|f| f.path == "multiplier").unwrap();
+            values[multiplier] = fields[multiplier].initial;
         }
         quality::normalize(fields, values);
     }
@@ -132,6 +138,21 @@ mod tests {
             optical_flow: 1,
             fsr_aa: 1,
             fsr_provider: [0; 96],
+        }
+    }
+
+    #[test]
+    fn missing_generator_does_not_start_a_different_engine() {
+        let caps = fixture();
+        let fields = quality::schema();
+        let index = |path| fields.iter().position(|f| f.path == path).unwrap();
+        for (saved, expected_multiplier) in [(8., 1.), (9., 1.), (4., 1.), (2., 2.)] {
+            let mut values: Vec<_> = fields.iter().map(|field| field.initial).collect();
+            values[index("frameGenerationBackend")] = saved;
+            values[index("multiplier")] = 2.;
+            caps.normalize(&fields, &mut values);
+            assert_eq!(values[index("frameGenerationBackend")], 2.);
+            assert_eq!(values[index("multiplier")], expected_multiplier);
         }
     }
 
