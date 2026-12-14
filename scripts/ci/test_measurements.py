@@ -24,9 +24,36 @@ class MeasurementReport(unittest.TestCase):
             f"{5 + i / 120:.6f} 8.33 ms {'made' if i % 2 else 'REAL'} {i} 3.0 ms\n"
             for i in range(1441)), encoding="utf-8")
 
-    def measure(self):
+    def measure(self, *options):
         script = Path(__file__).resolve().parents[1] / "medir-dlss-next-boost.py"
-        return subprocess.run([sys.executable, script, self.path], capture_output=True, text=True)
+        return subprocess.run([sys.executable, script, *options, self.path], capture_output=True, text=True)
+
+    def test_presentmon_keeps_synchronized_frames_without_a_chain_id(self):
+        with self.stream.open("a") as log:
+            print("next-boost generator=Next Boost FG pid=42", file=log)
+        with (self.path / "present.csv").open("w") as trace:
+            print("Application,ProcessID,SwapChainAddress,SyncInterval,TimeInMs,MsUntilDisplayed", file=trace)
+            for i in range(241):
+                chain = "0x0" if i % 4 == 1 else "0x123"
+                print(f"nvngx.dll,42,{chain},1,{i * 1000 / 120},2", file=trace)
+            print("nvngx.dll,42,0x0,-1,12,1", file=trace)
+            print("nvngx.dll,43,0x321,1,14,2", file=trace)
+            print("nvngx.dll,42,0x123,1,18,NA", file=trace)
+            print("nvngx.dll,42,0x123,1,1844674407370952.8,1", file=trace)
+        result = self.measure("--presentmon")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row, = csv.DictReader(StringIO(result.stdout))
+        self.assertEqual(float(row["display_fps"]), 120)
+        self.assertAlmostEqual(float(row["p99_ms"]), 8.333, places=3)
+        self.assertEqual(int(row["long_intervals"]), 0)
+        with (self.path / "present.csv").open("a") as trace:
+            print("nvngx.dll,42,0x123,1,2025,2", file=trace)
+        delayed, = csv.DictReader(StringIO(self.measure("--presentmon").stdout))
+        self.assertEqual(int(delayed["long_intervals"]), 1)
+        self.assertEqual(float(delayed["max_ms"]), 25)
+        with self.stream.open("a") as log:
+            print("next-boost generator=Next Boost FG pid=43", file=log)
+        self.assertNotEqual(self.measure("--presentmon").returncode, 0)
 
     def test_known_1440p_trace(self):
         run = self.measure()

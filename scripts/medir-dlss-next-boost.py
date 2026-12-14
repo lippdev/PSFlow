@@ -2,10 +2,49 @@
 
 import argparse
 import csv
+import math
 import re
 import statistics
 import sys
 from pathlib import Path
+
+
+def measure_presentmon(directory):
+    log = (directory / "stream.log").read_text(encoding="utf-8", errors="replace")
+    pids = set(re.findall(r"next-boost generator=.*? pid=(\d+)", log))
+    if len(pids) != 1:
+        raise ValueError("expected one Next Boost process for this recording")
+    pid = pids.pop()
+    displayed = set()
+    chains = set()
+    with (directory / "present.csv").open(encoding="utf-8-sig", newline="") as trace:
+        for row in csv.DictReader(trace):
+            if row["ProcessID"] != pid or row["Application"].lower() != "nvngx.dll":
+                continue
+            # PresentMon can lose the swap chain ID on synchronized flips.
+            # Exclude auxiliary events and count each display timestamp once.
+            if row["SyncInterval"] != "1" or row["MsUntilDisplayed"] == "NA":
+                continue
+            chain = int(row["SwapChainAddress"], 16)
+            if chain:
+                chains.add(chain)
+            start = float(row["TimeInMs"])
+            # A flip already in flight at trace start can have a wrapped QPC offset.
+            if start >= 2**63 / 10_000:
+                continue
+            stamp = start + float(row["MsUntilDisplayed"])
+            if not math.isfinite(stamp):
+                raise ValueError("invalid display timestamp")
+            displayed.add(round(stamp, 4))
+    times = sorted(displayed)
+    if len(chains) != 1 or len(times) < 100 or times[-1] - times[0] < 1000:
+        raise ValueError("insufficient or ambiguous synchronized Next Boost output")
+    intervals = sorted(b - a for a, b in zip(times, times[1:]))
+    fps = 1000 * len(intervals) / (times[-1] - times[0])
+    p99 = intervals[math.ceil(len(intervals) * .99) - 1]
+    threshold = 1.5 * statistics.median(intervals)
+    return (directory.name, pid, round(fps, 2), round(p99, 3),
+            round(intervals[-1], 3), sum(ms > threshold for ms in intervals))
 
 
 def measure(directory):
@@ -60,12 +99,16 @@ def measure(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="+", type=Path)
-    directories = parser.parse_args().directories
+    parser.add_argument("--presentmon", action="store_true", help="Read present.csv and stream.log for synchronized Next Boost output")
+    args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("sessao", "alvo_dlss", "perfil_nvof", "gpu_ready_p95_ms",
-                     "fps_reais", "fps_next_boost", "atraso_fase_mediano_ms"))
-    for directory in directories:
+    if args.presentmon:
+        writer.writerow(("session", "pid", "display_fps", "p99_ms", "max_ms", "long_intervals"))
+    else:
+        writer.writerow(("sessao", "alvo_dlss", "perfil_nvof", "gpu_ready_p95_ms",
+                         "fps_reais", "fps_next_boost", "atraso_fase_mediano_ms"))
+    for directory in args.directories:
         try:
-            writer.writerow(measure(directory))
+            writer.writerow(measure_presentmon(directory) if args.presentmon else measure(directory))
         except (OSError, ValueError, KeyError) as error:
             parser.exit(1, f"{directory}: {error}\n")

@@ -35,6 +35,8 @@ For Radeon hardware, select **AMD Radeon Anti-Lag 2** under **Frame Generation**
 
 To check tearing policy in Windows, capture both processes with PresentMon during the same replay. Compare Next Boost off, balanced, and lower-latency queue using the same 1440p surface. Group by process ID because the generator can restart in balanced mode after a late-frame warning. Check `AllowsTearing`, `SyncInterval` and `PresentFlags` in the CSV, and match `@source`, `@fps` and `queueRequested` in the player log. A physical scanout capture is needed to check for visible tear lines on a particular display.
 
+For a synchronized Next Boost session, save PresentMon's `present.csv` alongside `stream.log` and run `python scripts/medir-dlss-next-boost.py --presentmon <directory>`. Use one generator process per recording. The report measures the time between display events using `TimeInMs + MsUntilDisplayed`. It includes synchronized flips that PresentMon attributes to the generator without a swap chain ID and excludes auxiliary events with an unknown sync interval. Compare the 99th percentile, maximum and count of intervals longer than 1.5 times the median alongside average FPS.
+
 ## NVIDIA Reflex Low Latency at 1440p
 
 Use **Quick settings → Frame Generation → NVIDIA Reflex Low Latency** during playback. The preference starts off and applies to the PSFlow renderer with either internal or external frame generation. Next Boost controls its own capture queue. When changing Reflex during playback, the confirmation uses the effective state reported by the engine.
