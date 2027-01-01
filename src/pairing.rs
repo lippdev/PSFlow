@@ -26,11 +26,14 @@ pub fn account_id(value: &str) -> Option<[u8; 8]> {
     }
     u64::from_str_radix(hex, 16).ok().map(u64::to_le_bytes)
 }
+pub fn valid_pin(pin: &str) -> bool {
+    pin.len() == 8 && pin.bytes().all(|b| b.is_ascii_digit())
+}
 pub fn register(file: &[u16], host: &str, account: [u8; 8], pin: &str) -> i32 {
     let Ok(host) = CString::new(host.trim()) else {
         return -1;
     };
-    if pin.len() != 8 || !pin.bytes().all(|b| b.is_ascii_digit()) {
+    if !valid_pin(pin) {
         return -1;
     }
     let registration =

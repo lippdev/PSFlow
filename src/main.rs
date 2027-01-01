@@ -1078,10 +1078,7 @@ impl Portal {
                     && self.pair_step == PairStep::Credentials =>
             {
                 let [host, id, pin] = self.inputs.clone();
-                if !setup::valid_address(&host)
-                    || id.trim().is_empty()
-                    || pin.len() != 8
-                    || !pin.bytes().all(|b| b.is_ascii_digit())
+                if !setup::valid_address(&host) || id.trim().is_empty() || !pairing::valid_pin(&pin)
                 {
                     self.notice =
                         tr("Enter the IP address, account ID and eight-digit code.").into()
@@ -1715,7 +1712,8 @@ impl Portal {
                 }
             }
             _ if let Some(i) = active_field => {
-                let text = if k.modifiers.control && k.key.eq_ignore_ascii_case("v") {
+                let paste = k.modifiers.control && k.key.eq_ignore_ascii_case("v");
+                let text = if paste {
                     cx.read_from_clipboard().and_then(|i| i.text())
                 } else if !k.modifiers.control && !k.modifiers.alt {
                     k.key_char.clone()
@@ -1724,6 +1722,23 @@ impl Portal {
                 };
                 if let Some(text) = text {
                     let field = &mut self.inputs[i];
+                    if paste && self.page == Page::Pair && self.pair_step == PairStep::Credentials {
+                        let pin = i == 2;
+                        if let Some(value) = setup::pasted_credential(field, &text, pin) {
+                            *field = value;
+                            self.notice.clear();
+                        } else if pin {
+                            self.notice =
+                                tr("Code unchanged. Paste the eight digits shown on your PS5.")
+                                    .into();
+                        } else {
+                            self.notice =
+                                tr("Account ID unchanged. Paste a decimal, Base64 or hex (0x) ID.")
+                                    .into();
+                        }
+                        cx.notify();
+                        return;
+                    }
                     let max = [253usize, 32, 8][i];
                     field.extend(
                         text.chars()
@@ -2126,7 +2141,7 @@ impl Portal {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(if self.pair_help_open { tr("▾ Where do I find the pairing details?") } else { tr("▸ Where do I find the pairing details?") }))
                     .when(self.pair_help_open, |d| d.child(div().px_3().pb_3().text_size(px(13.)).text_color(rgb(MUTED))
-                        .child(tr("Use the active PS5 user's account ID and temporary code. If you know the ID, skip the online lookup.")))));
+                        .child(tr("Use the active PS5 user's account ID and temporary code. Keep the final “=” in Base64 IDs. Start hex IDs with “0x”. Online lookup is optional.")))));
         }
         if !self.notice.is_empty() {
             body = body.child(div().text_sm().child(self.notice.clone()));
