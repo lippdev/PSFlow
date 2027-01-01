@@ -13,6 +13,8 @@ Juega con tu PlayStation 5 desde un PC Windows a través de la red local. PSFlow
 3. Conecta el PC y el PS5 a la misma red. En la consola, abre **Ajustes → Sistema → Uso a distancia**, activa la función y selecciona **Emparejar dispositivo** para obtener un código temporal. [Guía de PlayStation](https://www.playstation.com/es-es/support/games/remote-play-settings/)
 4. En PSFlow, selecciona **Emparejar consola**. Elige el PS5 que aparece en la red o introduce su dirección IP. Escribe el ID de tu cuenta de PSN y los ocho dígitos que aparecen en el televisor. Selecciona **Conectar** para empezar a jugar. Windows protege el perfil en `%LOCALAPPDATA%\PortalPS5`.
 
+**Emparejamiento local.** Si ya tienes el ID de la cuenta del usuario activo, omite la consulta en línea. Introduce el ID en decimal, Base64 de Chiaki (conserva el `=` final) o hexadecimal con el prefijo `0x`. Si solo contiene dígitos, PSFlow lo interpreta como decimal. La conversión se realiza en el PC. El PS5 debe permitir el Uso a distancia para ese usuario y emitir un código válido. Esto también se aplica a las consolas modificadas. La compatibilidad depende de la consola y del firmware.
+
 Para probar el reproductor con un archivo, selecciona **Vista general → Probar vídeo local** o ejecuta `psflow.exe --test-video "C:/videos/prueba.mp4"`. Este modo guarda por separado los ajustes de vídeo y los registros. [Guía de reproducción local en inglés](docs/local-playback.md)
 
 Antes de conectar, elige la resolución de la transmisión (720p o 1080p), el códec (H.265 o H.264), el rango dinámico y el bitrate. HDR requiere H.265. PSFlow recuerda tus ajustes en la próxima conexión.

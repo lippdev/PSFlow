@@ -14,6 +14,8 @@ Play your PlayStation 5 on a Windows PC over your local network. PSFlow uses you
 2. Connect the PC and PS5 to the same network. On PS5, open **Settings → System → Remote Play**, enable Remote Play and choose **Pair Device** to see the temporary code. [PlayStation guide](https://www.playstation.com/en-us/support/games/remote-play-settings/)
 3. In PSFlow, select **Pair console**. Pick the discovered PS5 or enter its IP address, then enter your PSN account ID and the eight digits shown on the TV. Select **Connect** to start playing. Windows protects the saved profile in `%LOCALAPPDATA%\PortalPS5`.
 
+**Local pairing.** If you know the active user's account ID, skip the online lookup. Enter it in decimal, Chiaki Base64 (keep the final `=`) or hexadecimal with the `0x` prefix. Digits alone are always decimal. PSFlow converts the ID locally. The PS5 must still allow Remote Play for that user and issue a valid code. This also applies to modified consoles. Compatibility depends on the console and firmware.
+
 PSFlow opens in English. Under **Settings → Language**, select **Português (Brasil)** or **Español** to switch immediately. PSFlow remembers your choice for the next launch and for local video tests. [Help translate PSFlow](https://github.com/lippdev/PSFlow/issues/19)
 
 To try the player with a file, select **Overview → Test local video** or run `psflow.exe --test-video "C:/videos/test.mp4"`. This mode keeps its own video settings and logs. [Local playback guide](docs/local-playback.md)
