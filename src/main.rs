@@ -1085,13 +1085,13 @@ impl Portal {
                 {
                     self.notice =
                         tr("Enter the IP address, account ID and eight-digit code.").into()
-                } else {
+                } else if let Some(account) = pairing::account_id(&id) {
                     self.inputs[2].clear();
                     self.busy = true;
                     self.notice = tr("Pairing…").into();
                     let task = cx
                         .background_executor()
-                        .spawn(async move { pairing::register(&file, &host, &id, &pin) });
+                        .spawn(async move { pairing::register(&file, &host, account, &pin) });
                     cx.spawn(async move |this, cx| {
                         let rc = task.await;
                         let _ = this.update(cx, |p, cx| {
@@ -1114,6 +1114,9 @@ impl Portal {
                         });
                     })
                     .detach();
+                } else {
+                    self.notice =
+                        tr("Invalid account ID. Use decimal, Base64 or hex with 0x.").into();
                 }
             }
             Action::Pair => {}
@@ -2058,7 +2061,7 @@ impl Portal {
         }
         let fields = [
             (tr("PS5 address"), tr("IP address or hostname")),
-            (tr("PSN account ID"), tr("Numeric or Base64 ID")),
+            (tr("PSN account ID"), tr("Decimal, Base64 or hex (0x)")),
             (
                 if pairing {
                     tr("Code shown on PS5")
@@ -2123,7 +2126,7 @@ impl Portal {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(if self.pair_help_open { tr("▾ Where do I find the pairing details?") } else { tr("▸ Where do I find the pairing details?") }))
                     .when(self.pair_help_open, |d| d.child(div().px_3().pb_3().text_size(px(13.)).text_color(rgb(MUTED))
-                        .child(tr("Use the temporary code on the PS5 and the PSN account ID linked to that console.")))));
+                        .child(tr("Use the active PS5 user's account ID and temporary code. If you know the ID, skip the online lookup.")))));
         }
         if !self.notice.is_empty() {
             body = body.child(div().text_sm().child(self.notice.clone()));
